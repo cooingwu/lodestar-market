@@ -5,15 +5,16 @@
     {
       "id": "clock",
       "name": "时钟",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "author": "Lodestar 官方示例",
       "official": true,
       "description": "北辰蓝表盘时钟：指针式 + 数字时刻，折叠时缩成小表盘继续走针。\n\n**零额外权限**——时间即数据：不联网、不读取任何个人信息。\n\n- 指针式表盘 + 数字时刻\n- 折叠缩成小表盘继续走针\n- 整面表盘即拖动把手\n\n[插件开发指南（SDK）](https://github.com/cooingwu/lodestar-market/blob/main/docs/SDK.md)",
       "permissions": [],
       "panelStyle": "bare",
-      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/clock-0.1.1.zip",
-      "sha256": "780094d0449148eed076feaadab597a5eafceb5643e26512945dab5527adbf78",
-      "size": 16904
+      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/clock-0.1.2.zip",
+      "sha256": "157b7adbb8e620d8a82862d17e2ffd6bf4f619a068fc42c70678e57957b91ab9",
+      "size": 16916,
+      "homepage": "https://github.com/cooingwu/lodestar-market"
     }
   ],
   "blocked": {}

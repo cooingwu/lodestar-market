@@ -85,6 +85,8 @@ def pack_one(pid: str, index: dict) -> None:
         'description': mf.get('description', ''),
         'permissions': mf.get('permissions', []),
         'panelStyle': mf.get('panelStyle', 'default'),
+        # homepage 从 manifest 直通（作者主页；发布者链接与详情"主页"行共用）
+        'homepage': mf.get('homepage', entry.get('homepage', '')),
         'url': RAW_BASE + 'packages/' + zip_name,
         'sha256': sha,
         'size': size,
