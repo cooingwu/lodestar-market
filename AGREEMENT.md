@@ -19,6 +19,7 @@
 ## 三、审核、下架与隔离
 
 - 上架前经人工审核（清单见 [README.md](README.md)）；审核**不构成**对插件功能、安全性、合法性或兼容性的任何担保。
+- **审核方式演进**：随插件规模增长，审核可能引入自动化与 AI 辅助工具。届时若使用第三方 AI 服务，仅以委托处理方式使用（书面约定处理目的与保护措施；提交内容与作者信息不用于训练第三方模型、不保留、不转委托），且上架、下架与封禁决定**不会仅由自动化方式作出**（人工复核终审）。审核方式的实质变更将更新本协议并随索引公告。
 - 发布者有权（无需理由）拒绝上架、随时下架（移出 `plugins` 清单）或将确认违规的插件加入 `blocked` 封禁清单——已安装用户的应用会自动停用并隔离该插件（用户数据保留）。
 - 下架与封禁的申诉、以及侵权投诉，统一经 cooingwu@foxmail.com。
 
@@ -55,7 +56,7 @@ You grant the publisher a non-exclusive, revocable, worldwide, royalty-free lice
 
 ## 3. Review, delisting, and blocking
 
-Listing requires human review, which is **not** a warranty of any kind. The publisher may refuse, delist, or block (via the `blocked` list, which automatically disables and quarantines the plugin on user machines while preserving user data) any plugin at its discretion. Appeals and infringement notices: cooingwu@foxmail.com.
+Listing requires human review, which is **not** a warranty of any kind. **Evolution of review methods**: as submissions grow, review may introduce automated and AI-assisted tools. If a third-party AI service is engaged, it will be used solely as an entrusted processor (written agreement on purposes and safeguards; submission content and author information will not be used to train third-party models, retained, or sub-delegated), and listing, delisting, and blocking decisions are **never made solely by automated means** (human review has the final say). Material changes to review methods will be reflected in an updated agreement published with the index. The publisher may refuse, delist, or block (via the `blocked` list, which automatically disables and quarantines the plugin on user machines while preserving user data) any plugin at its discretion. Appeals and infringement notices: cooingwu@foxmail.com.
 
 ## 4. Liability
 
