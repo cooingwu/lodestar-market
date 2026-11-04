@@ -23,11 +23,26 @@ my-plugin/
   "name": "我的插件",
   "version": "0.1.0",
   "author": "you",
-  "description": "一句话描述",
+  "description": "支持 Markdown 的多行描述",
   "permissions": ["notify", "saveImage"],
   "panelStyle": "default"
 }
 ```
+
+### 描述支持 Markdown（市场详情展示）
+
+`description` 支持 Markdown（上限 2000 字符），应用内「插件详情」按白名单渲染：
+
+- **粗体**、*斜体*、`行内代码`、代码块、引用、无序/有序列表、分隔线、`#` 标题
+- 链接：`[文字](https://…)`（新窗打开；仅 http(s)）
+- 图片：`![说明](https://…/qr.png)`——收款码、截图、示意图都走图片语法
+  （外链图床自备；图可被替换，请用稳定图床，换图风险自担）
+- **视频**：单独一行的媒体 URL 自动内嵌播放器——
+  `https://…/demo.mp4`（支持 .mp4/.webm/.ogg/.mov）
+- 裸 URL 自动转为链接；HTML 原文会被剥除（只认 Markdown 语法，防注入）
+
+打赏提示：可以在描述里放收款码图片或主页捐赠链接，但**插件功能必须保持免费**——
+不得以任何形式把功能与支付绑定（见《插件开发者协议》免费条款）。
 
 ### 面板形态（panelStyle）
 

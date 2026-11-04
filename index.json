@@ -1,19 +1,19 @@
 {
   "schema": 1,
-  "updated": "2026-11-04",
+  "updated": "2026-11-05",
   "plugins": [
     {
       "id": "clock",
       "name": "时钟",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "author": "Lodestar 官方示例",
       "official": true,
-      "description": "北辰蓝表盘时钟：指针式 + 数字时刻，折叠时缩成小表盘继续走针（市场首发示例插件）",
+      "description": "北辰蓝表盘时钟：指针式 + 数字时刻，折叠时缩成小表盘继续走针。\n\n**零额外权限**——时间即数据：不联网、不读取任何个人信息。\n\n- 指针式表盘 + 数字时刻\n- 折叠缩成小表盘继续走针\n- 整面表盘即拖动把手\n\n[插件开发指南（SDK）](https://github.com/cooingwu/lodestar-market/blob/main/docs/SDK.md)",
       "permissions": [],
       "panelStyle": "bare",
-      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/clock-0.1.0.zip",
-      "sha256": "fe162097c21d6ee4be84483de38a63e7e6cd48a9415c211e06fdf6a69d987274",
-      "size": 16724
+      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/clock-0.1.1.zip",
+      "sha256": "780094d0449148eed076feaadab597a5eafceb5643e26512945dab5527adbf78",
+      "size": 16904
     }
   ],
   "blocked": {}
