@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "updated": "2026-11-04",
+  "plugins": [
+    {
+      "id": "clock",
+      "name": "时钟",
+      "version": "0.1.0",
+      "author": "Lodestar 官方示例",
+      "official": true,
+      "description": "北辰蓝表盘时钟：指针式 + 数字时刻，折叠时缩成小表盘继续走针（市场首发示例插件）",
+      "permissions": [],
+      "panelStyle": "bare",
+      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/clock-0.1.0.zip",
+      "sha256": "fe162097c21d6ee4be84483de38a63e7e6cd48a9415c211e06fdf6a69d987274",
+      "size": 16724
+    }
+  ],
+  "blocked": {}
+}

@@ -1,0 +1,66 @@
+name: 插件上架提交
+description: 向 Lodestar 插件市场提交第三方插件（提交前请先阅读 AGREEMENT.md）
+title: "[市场提交] "
+labels: [plugin-submission]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交即表示你同意[《插件开发者协议》](https://github.com/cooingwu/lodestar-market/blob/main/AGREEMENT.md)。
+        打包规范：目录平铺（manifest.json + index.html，无子目录）、单文件 ≤2MB、整包 ≤8MB、
+        permissions 如实声明、**不带 desk.js**（打包器统一注入当前版 SDK）。
+        开发与打包说明见 [SDK 文档](https://github.com/cooingwu/lodestar-market/blob/main/docs/SDK.md)。
+  - type: input
+    id: name
+    attributes:
+      label: 插件名称（中文展示名）
+    validations:
+      required: true
+  - type: input
+    id: pid
+    attributes:
+      label: 插件 id（manifest.json 的 id，字母数字与 _ - .）
+      description: 例：weather-board
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本号
+      description: 例：0.1.0
+    validations:
+      required: true
+  - type: textarea
+    id: desc
+    attributes:
+      label: 一句话描述（市场卡片展示）
+    validations:
+      required: true
+  - type: textarea
+    id: perms
+    attributes:
+      label: 权限用途说明
+      description: 逐项说明 manifest.json 里每个 permission 的真实用途（审核重点）
+    validations:
+      required: true
+  - type: input
+    id: homepage
+    attributes:
+      label: 主页 / 源码仓库（可选，市场详情展示）
+      description: https:// 开头；捐赠链接请放在你自己的页面上
+  - type: input
+    id: url
+    attributes:
+      label: 安装包直链（https）
+      description: zip 直链；或直接把 zip 拖进下面的评论区上传
+  - type: checkboxes
+    id: agree
+    attributes:
+      label: 确认
+      options:
+        - label: 我已阅读并同意《插件开发者协议》，对插件内容拥有合法权利
+          required: true
+        - label: 插件已在本地 Lodestar 实测可用（面板/折叠/重载）
+          required: true
+        - label: permissions 如实声明，无未声明的敏感行为
+          required: true

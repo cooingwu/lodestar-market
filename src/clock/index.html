@@ -1,0 +1,123 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- 市场示例插件 01 // CLOCK：bare 表盘形态——夜幕玻璃底 + 星光蓝秒针；
+     折叠（collapseStyle:content）时 iframe 缩到 96×96，同一张 canvas 等比缩小，
+     小尺寸自动藏数字行、只留表盘走针；拖动=整面表盘把手（desk.setDraggable）；
+     permissions: [] ——零额外权限（storage 是基础能力，本插件连它都不用：时间即数据）。 -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #cv { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<script src="desk.js"></script>
+<script>
+(function () {
+  var cv = document.getElementById('cv');
+  var ctx = cv.getContext('2d');
+  var dpr = 1;
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    cv.width = Math.max(1, Math.round(innerWidth * dpr));
+    cv.height = Math.max(1, Math.round(innerHeight * dpr));
+    draw();
+  }
+  window.addEventListener('resize', resize);
+
+  // 夜幕玻璃材质（与宿主右键菜单同族）：深底 + 发丝边 + 内侧 rim；星光蓝秒针
+  var GLASS = 'rgba(13,17,27,0.82)';
+  var HAIR = 'rgba(139,157,204,0.35)';
+  var INK = '#E8EDF7';
+  var BLUE = '#7DA7FF';
+
+  var WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+
+  function draw() {
+    var w = cv.width, h = cv.height;
+    ctx.clearRect(0, 0, w, h);
+    var cx = w / 2, cy = h / 2;
+    var r = Math.min(w, h) / 2 - 2 * dpr;   // 表盘半径（留发丝边余量）
+    if (r < 4 * dpr) return;
+    var now = new Date();
+
+    // 表盘底
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = GLASS;
+    ctx.fill();
+    ctx.lineWidth = dpr;
+    ctx.strokeStyle = HAIR;
+    ctx.stroke();
+
+    // 刻度：12 主（亮）+ 60 分（淡），大表盘才画分刻度
+    var big = r > 34 * dpr;
+    for (var i = 0; i < 60; i++) {
+      var a = i * Math.PI / 30;
+      var major = i % 5 === 0;
+      if (!major && !big) continue;
+      var len = major ? r * 0.085 : r * 0.04;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.sin(a) * (r - r * 0.10), cy - Math.cos(a) * (r - r * 0.10));
+      ctx.lineTo(cx + Math.sin(a) * (r - r * 0.10 - len), cy - Math.cos(a) * (r - r * 0.10 - len));
+      ctx.lineWidth = major ? Math.max(dpr, r * 0.018) : Math.max(0.75, r * 0.007);
+      ctx.strokeStyle = major ? 'rgba(232,238,247,0.85)' : 'rgba(232,238,247,0.28)';
+      ctx.lineCap = 'round';
+      ctx.stroke();
+    }
+
+    // 指针：时针粗短 / 分针细长 / 秒针星光蓝带尾配重
+    var ms = now.getMilliseconds();
+    var sec = now.getSeconds() + ms / 1000;
+    var min = now.getMinutes() + sec / 60;
+    var hr = (now.getHours() % 12) + min / 60;
+    hand(hr * Math.PI / 6, r * 0.50, r * 0.045, INK, r * 0.10);           // 时
+    hand(min * Math.PI / 30, r * 0.74, r * 0.028, INK, r * 0.12);         // 分
+    hand(sec * Math.PI / 30, r * 0.80, r * 0.012, BLUE, -r * 0.18);       // 秒（负尾）
+    function hand(a, len, wid, col, tail) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(0, -tail);
+      ctx.lineTo(0, -len);
+      ctx.lineWidth = Math.max(dpr, wid);
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = col;
+      ctx.stroke();
+      ctx.restore();
+    }
+    // 中轴：蓝点 + 墨环
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(1.5 * dpr, r * 0.035), 0, Math.PI * 2);
+    ctx.fillStyle = BLUE;
+    ctx.fill();
+
+    // 数字行：大表盘才显示（时间 + 日期），中心下方
+    if (r > 62 * dpr) {
+      var t = pad(now.getHours()) + ':' + pad(now.getMinutes());
+      var d = (now.getMonth() + 1) + '月' + now.getDate() + '日 周' + WEEK[now.getDay()];
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(232,238,247,0.92)';
+      ctx.font = '600 ' + Math.round(r * 0.16) + 'px Consolas,monospace';
+      ctx.fillText(t, cx, cy + r * 0.52);
+      ctx.fillStyle = 'rgba(232,238,247,0.55)';
+      ctx.font = Math.round(r * 0.095) + 'px "Segoe UI","Microsoft YaHei",sans-serif';
+      ctx.fillText(d, cx, cy + r * 0.70);
+    }
+  }
+  function pad(n) { return n < 10 ? '0' + n : '' + n; }
+
+  // 走针：250ms 步进（秒针平滑到 1/4 秒足够；挂起态 setInterval 仍走，回屏即对时）
+  resize();
+  setInterval(draw, 250);
+
+  // 整面表盘 = 拖动把手（bare 面板无标题栏；关闭/折叠走面板右键菜单）
+  try { desk.setDraggable(cv); } catch (e) { /* 独立浏览器预览时无 SDK */ }
+})();
+</script>
+</body>
+</html>
