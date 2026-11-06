@@ -1,0 +1,307 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- 纸化形态（manifest panelStyle:bare + collapseStyle:content + edgeInset:6）：宿主不给
+     标题栏/底色/边框，本插件自绘"贴在桌面上的一张纸"——纸色/字体/字号/粗斜下删/阴影均可
+     右键菜单设置，按面板实例持久化；文字墨色按纸色亮度自动黑/白（纸是实体，不随主题换装）；
+     旋转走宿主面板级旋转手柄。拖动=自实现（见脚本注释）。 -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #paper {
+    position: absolute; inset: 4px; box-sizing: border-box;
+    display: flex; flex-direction: column;
+    border-radius: 3px;                        /* 纸不是窗：近直角微圆 */
+    background: #FFE9A8;
+    /* 阴影收在 4px 内边距内（offset+blur ≤ 5px）：更大的投影会被 iframe 视口硬裁，
+       出现一道平直的暗边断口（真机"阴影过渡不自然"的根因）；边距也是旋转点与纸的
+       视觉间距——收紧让旋转点贴近纸角（edgeInset 与此同步） */
+    box-shadow: 0 1px 4px rgba(0,0,0,.24), 0 .5px 1px rgba(0,0,0,.14),
+                inset 0 0 0 1px rgba(0,0,0,.05);   /* 细纸边线：浅色壁纸上也有轮廓 */
+    color: #1a1a1a;
+    transition: background .18s, inset .18s;
+  }
+  /* 关阴影：纸撑满面板（边距归零——可视区域=面板实际宽度），保留发丝线防纸融进近色壁纸。
+     边距本就是给阴影留的渲染空间，没有阴影就没有理由留白 */
+  body.noshadow #paper { inset: 0; box-shadow: inset 0 0 0 1px rgba(0,0,0,.05); }
+  /* 纸顶微暗：贴纸从桌面微微掀起的光影（非装饰渐变，是纸的体积） */
+  #paper::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+    background: linear-gradient(rgba(0,0,0,.055), rgba(0,0,0,0) 16%);
+  }
+  /* 拖动把手：平时隐形（纯纸的观感），纸悬停时 grip 点与字数读数淡入。
+     光标走主题品牌抓手（manifest cursor:theme；var 带 grab 回退防注入未达） */
+  #grip {
+    position: relative; z-index: 1; height: 22px; flex: none; cursor: var(--pcg, grab);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 10px; user-select: none; touch-action: none;
+  }
+  #dots { display: flex; gap: 3px; opacity: 0; transition: opacity .18s; }
+  #dots i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; }
+  #stat {
+    font: 8px Consolas, monospace; letter-spacing: .14em; opacity: 0;
+    transition: opacity .18s; font-variant-numeric: tabular-nums; white-space: nowrap;
+  }
+  #paper:hover #dots { opacity: .45; }
+  #paper:hover #stat { opacity: .5; }
+  #t {
+    position: relative; z-index: 1; flex: 1; width: 100%;
+    border: 0; padding: 0 12px 10px; box-sizing: border-box;
+    background: transparent; color: inherit; resize: none; outline: none;
+    font: 13px 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; line-height: 1.6;
+    caret-color: currentColor;
+  }
+  #t::placeholder { color: var(--ph, rgba(0,0,0,.35)); }
+  /* 折叠迷你纸片（collapseStyle:content；宿主把 iframe 缩到 collapsedW×H）：
+     同色小纸 + 首行预览，点击展开 */
+  #mini {
+    position: absolute; inset: 4px; border-radius: 3px; display: none;
+    box-shadow: 0 1px 3px rgba(0,0,0,.2), inset 0 0 0 1px rgba(0,0,0,.05);
+    background: #FFE9A8; color: #1a1a1a;
+    cursor: var(--pch, pointer); overflow: hidden; padding: 8px 10px;
+    font: 11px 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; line-height: 1.5;
+    transition: background .18s, inset .18s;
+  }
+  body.noshadow #mini { inset: 0; box-shadow: inset 0 0 0 1px rgba(0,0,0,.05); }
+  body.mini #paper { display: none; }
+  body.mini #mini { display: block; }
+  /* 自定义取色触发器：不可见（仅借原生 <input type=color> 的取色面板） */
+  #colorInput { position: absolute; left: -100px; top: -100px; width: 0; height: 0; opacity: 0; border: 0; padding: 0; }
+</style>
+</head>
+<body>
+<div id="paper">
+  <div id="grip" title="拖动便签"><div id="dots"><i></i><i></i><i></i></div><span id="stat">0 字</span></div>
+  <textarea id="t" placeholder="记点什么…（自动保存）" spellcheck="false"></textarea>
+</div>
+<div id="mini" title="展开便签"></div>
+<input type="color" id="colorInput" tabindex="-1">
+<script src="desk.js"></script>
+<script>
+  // InfiniteDesk Plugin SDK：desk.storage（按面板实例隔离，宿主 SQLite 持久化）
+  const paper = document.getElementById('paper');
+  const grip = document.getElementById('grip');
+  const t = document.getElementById('t');
+  const stat = document.getElementById('stat');
+  const mini = document.getElementById('mini');
+  const colorInput = document.getElementById('colorInput');
+
+  // ---------- 外观状态（kv 'style'：{c 纸色, sh 阴影, f 字体, fs 字号, b/i/u/s 粗斜下删}） ----------
+  const PALETTE = [
+    ['经典黄', '#FFE9A8'], ['暖橙', '#FFD8A8'], ['樱粉', '#FFD1DC'],
+    ['薄荷绿', '#CDECD2'], ['天蓝', '#C9E4FF'], ['薰衣草', '#DFD4F2'],
+    ['云白', '#F4F2EC'], ['夜炭', '#2A3040'],
+  ];
+  const FONTS = [
+    ['系统默认', "'Segoe UI Variable Text','Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif"], ['微软雅黑', "'Microsoft YaHei'"],
+    ['楷体', 'KaiTi'], ['宋体', 'SimSun'], ['黑体', 'SimHei'],
+    ['手写体', "'Segoe Print','KaiTi'"], ['等宽', 'Consolas'],
+  ];
+  const SIZES = [12, 13, 14, 16, 18, 20, 24];
+  const DEF = { c: '#FFE9A8', sh: 1, f: FONTS[0][1], fs: 13, b: 0, i: 0, u: 0, s: 0 };
+  let st = { ...DEF };
+  // 系统字体（desk.fonts.list 异步到达后并入菜单；CJK 族名排前更好找）
+  let sysFonts = null;
+  desk.fonts.list();
+  desk.on('plugin.fonts', m => {
+    if (!Array.isArray(m.fonts)) return;
+    const cjk = [], lat = [];
+    for (const f of m.fonts) {
+      if (typeof f !== 'string' || !f) continue;
+      (/[\u2e80-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/.test(f) ? cjk : lat).push(f);
+    }
+    sysFonts = cjk.concat(lat);
+    rebuildMenu();
+  });
+
+  // 纸色 → 墨色：YIQ 亮度自动黑/白（纸自选色后不再依赖全局主题）
+  function inkFor(hex) {
+    const n = parseInt(hex.slice(1), 16);
+    const yiq = (299 * (n >> 16 & 255) + 587 * (n >> 8 & 255) + 114 * (n & 255)) / 1000;
+    return yiq > 150 ? '#1a1a1a' : '#e8edf7';
+  }
+  function applyColor(c) {
+    st.c = c;
+    const ink = inkFor(c);
+    paper.style.background = c;
+    paper.style.color = ink;
+    paper.style.setProperty('--ph', ink === '#1a1a1a' ? 'rgba(0,0,0,.35)' : 'rgba(232,238,247,.4)');
+    mini.style.background = c;
+    mini.style.color = ink;
+  }
+  function applyFont() {
+    t.style.fontFamily = st.f;
+    t.style.fontSize = st.fs + 'px';
+    t.style.fontWeight = st.b ? 'bold' : 'normal';
+    t.style.fontStyle = st.i ? 'italic' : 'normal';
+    t.style.textDecoration = (st.u ? 'underline ' : '') + (st.s ? 'line-through' : '') || 'none';
+    mini.style.fontFamily = st.f;
+  }
+  function applyShadow() {
+    document.body.classList.toggle('noshadow', !st.sh);
+  }
+
+  // ---------- 读数 + 迷你纸预览 ----------
+  const upd = () => {
+    stat.textContent = `${t.value.length} 字`;
+    const first = t.value.split('\n')[0].trim();
+    mini.textContent = first ? first.slice(0, 20) + (first.length > 20 ? '…' : '') : '便签';
+  };
+
+  // ---------- 文本持久化（沿用旧版 'text' 键——旧便签数据无缝迁移） ----------
+  let textTimer = 0;
+  let liveTextTimer = 0;   // 双屏直播去抖（120ms）：级别不足时画布桥直接丢弃，无害
+  t.addEventListener('input', () => {
+    upd();
+    clearTimeout(textTimer);
+    textTimer = setTimeout(() => desk.storage.set('text', t.value), 400);
+    if (desk.live) {
+      clearTimeout(liveTextTimer);
+      liveTextTimer = setTimeout(() => desk.live.send('text', t.value), 120);
+    }
+  });
+
+  // ---------- 外观持久化 + 右键菜单 ----------
+  let styleTimer = 0;
+  const saveStyle = () => {
+    clearTimeout(styleTimer);
+    styleTimer = setTimeout(() => desk.storage.set('style', JSON.stringify(st)), 250);
+  };
+  const rebuildMenu = () => desk.panel.setMenu([
+    { label: '纸色', sub: PALETTE.map(([name, hex]) => ({
+        label: name, check: hex.toLowerCase() === st.c.toLowerCase(), action: () => { applyColor(hex); saveStyle(); rebuildMenu(); },
+      })).concat([{ label: '自定义…', action: () => colorInput.click() }]) },
+    { label: '字体', sub: (() => {
+        const items = FONTS.map(([name, fam]) => ({
+          label: name, check: fam === st.f, action: () => { st.f = fam; applyFont(); saveStyle(); rebuildMenu(); },
+        }));
+        if (sysFonts && sysFonts.length) {
+          items.push({ sep: true });   // 常用固定项之后接全量系统字体（宿主枚举，CJK 在前）
+          for (const fam of sysFonts) {
+            if (FONTS.some(([, f2]) => f2 === fam)) continue;
+            items.push({ label: fam, check: fam === st.f, action: () => { st.f = fam; applyFont(); saveStyle(); rebuildMenu(); } });
+          }
+        }
+        return items;
+      })() },
+    { label: '字号', sub: SIZES.map(px => ({
+        label: px + 'px', check: px === st.fs, action: () => { st.fs = px; applyFont(); saveStyle(); rebuildMenu(); },
+      })) },
+    { label: '文字样式', sub: [
+        { label: '粗体', accel: 'B', check: !!st.b, action: () => { st.b ^= 1; applyFont(); saveStyle(); rebuildMenu(); } },
+        { label: '斜体', accel: 'I', check: !!st.i, action: () => { st.i ^= 1; applyFont(); saveStyle(); rebuildMenu(); } },
+        { label: '下划线', accel: 'U', check: !!st.u, action: () => { st.u ^= 1; applyFont(); saveStyle(); rebuildMenu(); } },
+        { label: '删除线', check: !!st.s, action: () => { st.s ^= 1; applyFont(); saveStyle(); rebuildMenu(); } },
+      ] },
+    { label: '纸张阴影', check: !!st.sh, action: () => { st.sh ^= 1; applyShadow(); saveStyle(); rebuildMenu(); } },
+  ]);
+  colorInput.addEventListener('input', () => { applyColor(colorInput.value); saveStyle(); });
+  colorInput.addEventListener('change', rebuildMenu);   // 取色器关闭后刷新菜单勾选
+
+  desk.storage.get('text');
+  desk.storage.get('style');
+  let textReady = false;   // kv 文本就绪标记：快照在就绪前必须返回 undefined（见下方 snapshot 注释）
+  desk.on('plugin.kv', m => {
+    if (m.k === 'text') { textReady = true; if (m.v != null && !t.value) { t.value = m.v; upd(); } }
+    if (m.k === 'style' && m.v) {
+      try {
+        const s = JSON.parse(m.v);
+        if (typeof s.c === 'string' && /^#[0-9a-f]{6}$/i.test(s.c)) applyColor(s.c);
+        if (s.sh === 0 || s.sh === 1) { st.sh = s.sh; applyShadow(); }
+        if (typeof s.f === 'string') st.f = s.f;
+        if (SIZES.includes(s.fs)) st.fs = s.fs;
+        for (const k of ['b', 'i', 'u', 's']) if (s[k] === 0 || s[k] === 1) st[k] = s[k];
+        applyFont();
+        rebuildMenu();
+      } catch { /* 损坏数据忽略 */ }
+    }
+  });
+  // 双屏内容直播（渲染级别=实时）：其他屏同 id 便签逐字跟随。本 textarea 持焦点时跳过
+  // （正在本屏打字=本屏是主，外来值不打断输入）；远处非焦点镜像无条件应用
+  if (desk.live) desk.live.on('text', v => {
+    if (typeof v === 'string' && document.activeElement !== t) { t.value = v; upd(); }
+  });
+  // 快照能力（manifest liveSnapshot:true，离屏网关参考实现）：直播消息本就是全文——
+  // 快照=当前全文重发，接收端"整体替换"语义天然幂等。**kv 未就绪前返回 undefined**
+  // （desk.js 跳过发送）：重挂/重载后 kv 往返完成前快照是空串，广播出去会按替换语义
+  // 清空对屏便签（真机 2026-10-22 实锤：load 即 resync → 空 snapshot → 对屏清空）
+  if (desk.live) desk.live.snapshot('text', () => textReady ? t.value : undefined);
+  // kv 同步采纳（撤销/重做恢复走此路）：值不同才应用（自己写入的回声同串跳过）；
+  // 持焦点时也应用——能收到说明是外部撤销（真按键此刻到不了画布撤销）
+  desk.on('plugin.kv.sync', m => {
+    if (m.k === 'text' && typeof m.v === 'string' && t.value !== m.v) {
+      t.value = m.v; upd(); textReady = true;
+    }
+  });
+
+  // ---------- 折叠态（collapseStyle:content）：宿主把 iframe 缩到 96×76，切迷你纸片 ----------
+  desk.on('panel.state', m => {
+    document.body.classList.toggle('mini', !!m.collapsed);
+  });
+  mini.addEventListener('click', () => desk.panel.setCollapsed(false));
+
+  // 关面板即 iframe 卸载：冲刷防抖窗口内未写入的内容与外观
+  window.addEventListener('pagehide', () => {
+    clearTimeout(textTimer); desk.storage.set('text', t.value);
+    clearTimeout(styleTimer); desk.storage.set('style', JSON.stringify(st));
+  });
+
+  // ---------- 拖动：自实现（协议同 desk.setDraggable 的 plugin.drag 消息） ----------
+  // 生命周期（真机 2026-10-18 实证）：move/up 挂 window（把手外/iframe 内也收得到）+
+  // buttons 无左键即自终（防幽灵拖动）+ 按压无条件重置（自愈残留态）。收尾只认
+  // pointerup/pointercancel——blur 与 lostpointercapture 都不能当结束信号（真机实证：
+  // 拖动一开始宿主注入键盘焦点、iframe window 即 blur，把它当结束会当场杀死拖动，
+  // "完全拖不动"的根因）。
+  // 位移协议（2026-10-20 与 desk.setDraggable 统一，稳定系增量版）：上报 =
+  // screenX/Y 逐条增量 ÷ 实时联测单位比 r（画布侧帧内求和后直接平移）。client 系
+  // 随面板一起动，反馈经渲染管线（≥2-3 帧）回授时任何消费方式都振荡（真机
+  // 2026-10-20 视频实录"拖动来回抖动"）；screenX 是稳定外部系但"物理→DIP"换算
+  // DPI 在 WebView2 多屏下与该屏渲染 DPI 不一致（副屏单位错）——r 在悬停期用
+  // |Δscreen|/|Δclient| 联测（面板静止时 client 干净；鼠标扫过把手即标定数据，
+  // 滚动窗口 30px 保持新鲜），拖动启动用"按下→阈值"粗校验防陈旧。合成事件
+  // （dispatchEvent）须显式携带 screenX/screenY（受信输入浏览器自动填写）。
+  let dAct = null;   // { sx0, sy0, cx0, cy0, px, py, started }（px/py=上次已上报点）
+  let rVal = 0, accS = 0, accC = 0, hPrev = null;   // r 联测（悬停期滚动窗口）
+  const calib = e => {   // 面板静止期的 move 才喂（悬停/阈值前），拖动中禁用
+    if (hPrev) {
+      const ds = Math.hypot(e.screenX - hPrev[0], e.screenY - hPrev[1]);
+      const dc = Math.hypot(e.clientX - hPrev[2], e.clientY - hPrev[3]);
+      if (dc > 0.5 && ds > 0.5) { accS += ds; accC += dc; }
+      if (accC > 30 && accS > 30) { rVal = accS / accC; accS = 0; accC = 0; }
+    }
+    hPrev = [e.screenX, e.screenY, e.clientX, e.clientY];
+  };
+  grip.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    dAct = { sx0: e.screenX, sy0: e.screenY, cx0: e.clientX, cy0: e.clientY,
+             px: e.screenX, py: e.screenY, started: false };   // 新按压无条件重置
+    try { grip.setPointerCapture(e.pointerId); } catch { /* 指针失效：窗口级监听兜底 */ }
+  });
+  window.addEventListener('pointermove', e => {
+    if (!dAct) { calib(e); return; }
+    if (!(e.buttons & 1)) { dAct = null; grip.style.cursor = ''; calib(e); return; }   // 无左键却在动=幽灵态，终止（顺带校准）
+    const dsx = e.screenX - dAct.sx0, dsy = e.screenY - dAct.sy0;
+    if (!dAct.started) {
+      if (Math.abs(dsx) < 4 && Math.abs(dsy) < 4) { calib(e); return; }   // 4px 内视为点击（阈值同 SDK，面板未动继续联测）
+      dAct.started = true;
+      grip.style.cursor = 'var(--pcg)';   // 拖动中保持品牌抓手（品牌光标集无 grabbing，同宿主拖动行为）
+      const dcs = Math.hypot(e.clientX - dAct.cx0, e.clientY - dAct.cy0);
+      const rs = dcs > 1 ? Math.hypot(dsx, dsy) / dcs : 0;   // 按下→阈值粗测：联测值缺失或偏差 >30% 时采用
+      if (!rVal || (rs > 0 && Math.abs(rs / rVal - 1) > 0.3)) rVal = rs || 1;
+    }
+    // 稳定系：screen 增量 ÷ r = 世界单位增量（屏幕轴向，画布侧帧内求和后直接平移）
+    parent.postMessage({ __desk: true, t: 'plugin.drag', instance: desk.instance, cx: (e.screenX - dAct.px) / rVal, cy: (e.screenY - dAct.py) / rVal }, '*');
+    dAct.px = e.screenX; dAct.py = e.screenY;
+  });
+  const dEnd = () => { if (dAct) { dAct = null; grip.style.cursor = ''; } };
+  window.addEventListener('pointerup', dEnd);
+  window.addEventListener('pointercancel', dEnd);
+
+  applyColor(st.c);
+  applyFont();
+  applyShadow();
+  rebuildMenu();
+  upd();
+</script>
+</body>
+</html>

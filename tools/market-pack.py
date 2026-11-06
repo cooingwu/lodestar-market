@@ -84,6 +84,7 @@ def pack_one(pid: str, index: dict) -> None:
         'author': mf.get('author', ''),
         'description': mf.get('description', ''),
         'permissions': mf.get('permissions', []),
+        'tags': mf.get('tags', []),   # 标签（主题/工具/娱乐…）：市场列表徽标与筛选用
         'panelStyle': mf.get('panelStyle', 'default'),
         # homepage 从 manifest 直通（作者主页；发布者链接与详情"主页"行共用）
         'homepage': mf.get('homepage', entry.get('homepage', '')),

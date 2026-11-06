@@ -1,7 +1,23 @@
 {
   "schema": 1,
-  "updated": "2026-11-05",
+  "updated": "2026-11-06",
   "plugins": [
+    {
+      "id": "notes",
+      "name": "便签",
+      "version": "0.2.0",
+      "author": "InfiniteDesk",
+      "description": "官方便签插件：一张贴在桌面上的纸——纸色自选、可旋转（宿主手柄）、内容自动持久化",
+      "permissions": [],
+      "tags": [
+        "工具"
+      ],
+      "panelStyle": "bare",
+      "homepage": "",
+      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/notes-0.2.0.zip",
+      "sha256": "cb12c7d9e280bdb3f30991ab36d1552d1af2fec0cf8aca5d95a8deba1cdfb589",
+      "size": 21894
+    },
     {
       "id": "clock",
       "name": "时钟",
@@ -12,9 +28,62 @@
       "permissions": [],
       "panelStyle": "bare",
       "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/clock-0.1.2.zip",
-      "sha256": "157b7adbb8e620d8a82862d17e2ffd6bf4f619a068fc42c70678e57957b91ab9",
-      "size": 16916,
-      "homepage": "https://github.com/cooingwu/lodestar-market"
+      "sha256": "fb160ed544e20b46cd5436b8ec3ae0c7f33ebaf65c61fa908d57bb3706931535",
+      "size": 16935,
+      "homepage": "https://github.com/cooingwu/lodestar-market",
+      "tags": [
+        "工具"
+      ]
+    },
+    {
+      "id": "scribble",
+      "name": "涂鸦",
+      "version": "0.2.4",
+      "author": "InfiniteDesk",
+      "description": "官方涂鸦插件（SDK 示例）：画笔/荧光笔/橡皮，笔画自动持久化，内容随面板缩放",
+      "permissions": [],
+      "tags": [
+        "娱乐"
+      ],
+      "panelStyle": "bare",
+      "homepage": "",
+      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/scribble-0.2.4.zip",
+      "sha256": "c139c0699a4e2dd7e04b5f0f4ff4708193de05fb2048fa41f512249e59e02524",
+      "size": 37201
+    },
+    {
+      "id": "gallery",
+      "name": "相册",
+      "version": "0.2.0",
+      "author": "InfiniteDesk",
+      "description": "官方相册插件：选择本地文件夹/图片或直接拖入，在桌面上浏览图片与视频（引用原路径，不复制）",
+      "permissions": [
+        "media"
+      ],
+      "tags": [
+        "工具"
+      ],
+      "panelStyle": "bare",
+      "homepage": "",
+      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/gallery-0.2.0.zip",
+      "sha256": "6ce9f56077bfdd8a9ec7a54eb1afb069b6d9df0946192865135da1565593e703",
+      "size": 39556
+    },
+    {
+      "id": "themes",
+      "name": "青瓷",
+      "version": "0.2.0",
+      "author": "InfiniteDesk",
+      "description": "第三方主题注入示例（SDK）：manifest 声明 themes 数组即可向「设置-外观」注入新主题；纯主题包无需 index.html（不出现在「新建」菜单）",
+      "permissions": [],
+      "tags": [
+        "主题"
+      ],
+      "panelStyle": "default",
+      "homepage": "",
+      "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/themes-0.2.0.zip",
+      "sha256": "05eee34b7323f75a1dcc45ff3e4df91a0cdb5076f563e903ba7c955158f1593a",
+      "size": 1533
     }
   ],
   "blocked": {}

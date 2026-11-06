@@ -12,5 +12,8 @@
   "collapseStyle": "content",
   "collapsedW": 96,
   "collapsedH": 96,
-  "permissions": []
+  "permissions": [],
+  "tags": [
+    "工具"
+  ]
 }

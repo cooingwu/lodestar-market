@@ -1,0 +1,20 @@
+{
+  "id": "notes",
+  "name": "便签",
+  "version": "0.2.0",
+  "author": "InfiniteDesk",
+  "description": "官方便签插件：一张贴在桌面上的纸——纸色自选、可旋转（宿主手柄）、内容自动持久化",
+  "defaultW": 260,
+  "defaultH": 220,
+  "panelStyle": "bare",
+  "collapseStyle": "content",
+  "collapsedW": 96,
+  "collapsedH": 76,
+  "edgeInset": 4,
+  "cursor": "theme",
+  "liveSnapshot": true,
+  "undoable": true,
+  "tags": [
+    "工具"
+  ]
+}

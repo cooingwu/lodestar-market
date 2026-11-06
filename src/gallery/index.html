@@ -1,0 +1,1476 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- 相册（bare 形态）：引用式本地图片/视频展示器（GALLERY-PLAN G1）。
+     数据流：desk.media.pick（选文件夹/文件）与 desk.media.onDrop（OS 拖入，manifest
+     acceptDrop）入册 → 条目 {path,name,kind,size,mtime,url} 持久化进 kv；url 是宿主
+     虚拟域地址，跨重启稳定（重启后 boot 时的 refreshFolders 会顺带在宿主侧重放映射）。
+     文件夹来源条目带 f:1 标记——刷新时整段重放（快照语义），手动挑/拖入的（f:0）不动。
+     bare 合规：顶栏=拖动把手（desk.setDraggable，4px 阈值保证按钮可点）；系统右键菜单
+     保留（关闭/折叠兜底）+ 自定义项；缩放走宿主八向手柄；折叠 P0 用系统 chip。
+     已知坑规避：[hidden] 必须显式 display:none!important（flex 压过 UA）；控件常驻
+     （不做点击才出现——宿主焦点交接会 blur 掉）；sandbox 无 allow-modals，危险操作
+     （清空）用面板内确认条而非 window.confirm/菜单二级确认（菜单项点击后必关）。 -->
+<style>
+  [hidden] { display: none !important; }   /* flex 会压过 UA 对 [hidden] 的 display:none（scribble 调色盘实锤） */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  body { user-select: none; font: 12px 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif; color: #e8ecf2; }
+  #app {
+    position: absolute; inset: 0; box-sizing: border-box;
+    display: flex; flex-direction: column;
+    border-radius: 10px;
+    background: rgba(15, 19, 27, .86);
+    /* 外阴影禁用（2026-10-24 真机像素实锤）：#app=inset:0 满铺 iframe，外阴影沿四条
+       直边全被 iframe 边界裁掉，唯独四个圆角缺口画得出来——成了「圆角外的深色三角」
+       （右下缺口实测比画布暗 38%），用户看到的"圆角外背景"即此残影。描边环不受影响 */
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+    overflow: hidden;
+  }
+  /* 顶栏 = 拖动把手：常驻显示（按钮可点依赖 desk.js 的 4px 拖动阈值） */
+  #bar {
+    flex: none; height: 32px; display: flex; align-items: center; gap: 5px; padding: 0 8px;
+    cursor: var(--pcg, grab); touch-action: none;
+    border-bottom: 1px solid rgba(255,255,255,.07);
+    background: rgba(255,255,255,.02);
+  }
+  #bar .ttl { font-size: 11px; font-weight: 600; letter-spacing: .18em; color: #aab6c8; margin-right: 2px; }
+  #albName {
+    flex: none; max-width: 34%; border: 0; border-radius: 5px; padding: 2px 6px;
+    background: transparent; color: #dfe6f0; font: 11px 600 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+    cursor: var(--pch, pointer); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #albName:hover { background: rgba(255,255,255,.08); }
+  #albName.na { color: #7d8a9e; }   /* 未绑定相册提示态 */
+  #bar .cnt { font: 11px 'Cascadia Code', Consolas, monospace; color: #66748a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30%; }
+  #bar .sp { flex: 1; }
+  .btn {
+    flex: none; border: 0; border-radius: 5px; padding: 3px 8px;
+    background: transparent; color: #c3ccd9; font: 11px 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+    cursor: var(--pch, pointer); white-space: nowrap;
+  }
+  .btn:hover { background: rgba(255,255,255,.08); color: #fff; }
+  .btn:disabled { opacity: .35; cursor: default; }
+  .btn.warn:hover { background: rgba(255,107,102,.18); color: #FF6B66; }
+
+  #app.dz-hot {
+    box-shadow: inset 0 0 0 2px rgba(120, 180, 255, .85),
+                inset 0 0 0 1px rgba(255,255,255,.08);
+  }
+  /* dz-hot 呼吸（2026-10-24）：拖放悬停=「等你投进来」的等待语义，光圈与加载星同语言
+     呼吸（2.4s/40% 峰，与画布 starBreath 同节律）；上面静态 shadow 保留——动画被
+     prefers-reduced-motion 关掉时的兜底。动画只在 .dz-hot 挂着时跑，未悬停零开销。
+     外发光与外阴影同理被 iframe 裁成角上残影，只留描边环呼吸 */
+  #app.dz-hot { animation: dzBreath 2.4s ease-in-out infinite; }
+  @keyframes dzBreath {
+    0%, 100% { box-shadow: inset 0 0 0 2px rgba(120, 180, 255, .45),
+                          inset 0 0 0 1px rgba(255,255,255,.08); }
+    40% { box-shadow: inset 0 0 0 2px rgba(120, 180, 255, .95),
+                       inset 0 0 0 1px rgba(255,255,255,.08); }
+  }
+
+  /* 折叠迷你胶片（collapseStyle:content，宿主把 iframe 缩到 collapsedW×H）：
+     深色胶片条 = 上下齿孔行 + 中间帧行（前几张缩略，末尾自然裁切），整条=拖动把手，
+     点击展开。相册的终态必做项（用户拍板 #3） */
+  body.mini #app { display: none; }
+  body.mini #viewer { display: none; }
+  #film {
+    position: absolute; inset: 0; display: none;
+    flex-direction: column; border-radius: 8px; overflow: hidden;
+    background: rgba(8, 11, 16, .95);
+    /* 外阴影同 #app 禁用：折叠 iframe 同样满铺，只会在圆角缺口留残影 */
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.09);
+    cursor: var(--pcg, grab); touch-action: none;
+  }
+  body.mini #film { display: flex; }
+  .sprockets {   /* 齿孔行：重复圆孔 */
+    flex: none; height: 12px; margin: 0 4px;
+    background-image: radial-gradient(circle at 6px 6px, rgba(255,255,255,.17) 2.2px, transparent 2.8px);
+    background-size: 13px 12px; background-repeat: repeat-x;
+  }
+  #filmStrip {
+    position: relative; flex: 1; margin: 0 4px 3px;
+  }
+  #filmCv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  /* 传送带由 canvas 绘制：fetch+createImageBitmap 直接画帧（img 元素在实机折叠
+     iframe 里超出视口不取回——台架正常真机黑帧两轮实锤；fetch 通路真机已验证） */
+  #film.dz-hot { box-shadow: inset 0 0 0 2px rgba(120, 180, 255, .85); animation: dzBreathF 2.4s ease-in-out infinite; }
+  @keyframes dzBreathF {
+    0%, 100% { box-shadow: inset 0 0 0 2px rgba(120, 180, 255, .45); }
+    40% { box-shadow: inset 0 0 0 2px rgba(120, 180, 255, .95); }
+  }
+
+  /* 空态：投放提示 + 两个常驻入口 */
+  #empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
+  #empty .dz {
+    width: 78%; max-width: 340px; padding: 26px 16px; text-align: center;
+    border: 1px dashed rgba(255,255,255,.18); border-radius: 12px; color: #7d8a9e;
+  }
+  /* 空态星座（2026-10-24）：静置三星低亮（呼吸语言的静帧版——空相册=等待第一颗星
+     入册），零动画零开销；三星错落亮度呼应呼吸相位 */
+  #empty .dz svg { width: 34px; height: 34px; margin: 0 auto 10px; display: block; }
+  #empty .dz path { fill: #6EA8FF; }
+  #empty .dz path:nth-of-type(1) { opacity: .3; }
+  #empty .dz path:nth-of-type(2) { opacity: .18; }
+  #empty .dz path:nth-of-type(3) { opacity: .24; }
+  #empty .dz b { display: block; font-size: 13px; color: #b9c3d2; margin-bottom: 5px; font-weight: 600; }
+  #empty .row { display: flex; gap: 8px; }
+
+  /* 网格：列数随面板宽自适应（iframe CSS 视口=面板世界尺寸）。min-height:0 必须——
+     flex 列容器里的滚动网格不写这个会被内容 min-content 撑爆（overflow 失效）。
+     行高由 JS 显式写 grid-auto-rows（syncRows）：Chromium 对 auto 行 + aspect-ratio
+     格子的轨道定高不采用换算尺寸（浏览器台架实锤：格子 93px、行轨道却 26px→逐行
+     叠压），显式行高在任何引擎下确定性成立 */
+  #grid {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 8px;
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+    gap: 6px; align-content: start;
+  }
+  .cell {
+    position: relative; border-radius: 7px; overflow: hidden;
+    background: #0a0d13; cursor: var(--pch, pointer);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.05);
+    /* 圆角已恢复（2026-10-22）：去圆角是原图直供误诊期的权宜，真凶（虚拟域映射抢答
+       供原图）修复后无理由牺牲视觉。contain 保留：无视觉影响的重绘/布局隔离 */
+    contain: layout style paint;
+  }
+  #gtail { grid-column: 1 / -1; }   /* 占位尾巴：撑出全量滚动高度，滚动条全程稳定不跳 */
+  .cell:hover { box-shadow: inset 0 0 0 1px rgba(140,190,255,.55); }
+  .cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cell .vd {
+    position: absolute; right: 4px; bottom: 4px; font-style: normal; font-size: 11px;
+    color: #fff; background: rgba(0,0,0,.55); border-radius: 4px; padding: 1px 5px; pointer-events: none;
+  }
+  .cell.miss { display: flex; align-items: center; justify-content: center;
+    color: #5b6675; font-size: 11px; background: repeating-linear-gradient(45deg, #0a0d13 0 8px, #0d1119 8px 16px); }
+
+  /* 大图 / 放映：全面板舞台。直角满幅（用户拍板 2026-10-24：放映页面不要圆角——
+     沉浸看图方角即可；整盖 #app 的圆角与描边环属预期，首版曾误加 10px 圆角已撤） */
+  #viewer { position: absolute; inset: 0; background: rgba(7, 9, 14, .97); }
+  #stage { position: absolute; inset: 0; }
+  /* 双层舞台：新旧两帧绝对居中叠放，动画交接（换帧引擎保证新帧解码完成才进场，
+     任何动画下都不露底色——根治切换黑屏闪烁） */
+  #stage img, #stage video {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    max-width: 100%; max-height: 100%; object-fit: contain;
+  }
+  #stage img { cursor: var(--pch, pointer); }
+  .fx-in { animation: fxIn .45s ease both; }
+  .fx-out { animation: fxOut .45s ease both; pointer-events: none; }
+  @keyframes fxIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fxOut { from { opacity: 1; } to { opacity: 0; } }
+  /* 滑动：新帧从滑动侧进场、旧帧向同侧离场（--dx 由 JS 按 nav 方向设置） */
+  body[data-fx="slide"] .fx-in { animation-name: fxInS; }
+  body[data-fx="slide"] .fx-out { animation-name: fxOutS; }
+  @keyframes fxInS {
+    from { opacity: 0; transform: translate(calc(-50% + var(--dx, 70px)), -50%); }
+    to { opacity: 1; transform: translate(-50%, -50%); }
+  }
+  @keyframes fxOutS {
+    from { opacity: 1; transform: translate(-50%, -50%); }
+    to { opacity: 0; transform: translate(calc(-50% - var(--dx, 70px)), -50%); }
+  }
+  /* 缩放：新帧 1.08→1 收拢进场 */
+  body[data-fx="zoom"] .fx-in { animation-name: fxInZ; }
+  @keyframes fxInZ {
+    from { opacity: 0; transform: translate(-50%, -50%) scale(1.08); }
+    to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  }
+  body[data-fx="none"] .fx-in, body[data-fx="none"] .fx-out { animation: none; }
+  #cap {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 5px 12px;
+    font: 11px 'Cascadia Code', Consolas, monospace; color: #8090a5; text-align: center; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis;
+    background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.55));
+    pointer-events: none;
+  }
+  /* 视频缓冲三星（2026-10-24，与画布 .panel-load 同款节律）：waiting/stalled 时盖画面
+     中央（首帧等 loadeddata 也由它顶住），playing/canplay 即隐——替代 Chromium 原生转圈 */
+  #vload { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    z-index: 3; pointer-events: none; }
+  #vload svg { width: 32px; height: 32px; display: block; }
+  #vload path { fill: #6EA8FF; opacity: .3; transform-box: fill-box; transform-origin: 50% 50%;
+    animation: vloadStar 2.4s ease-in-out infinite backwards; }
+  #vload path:nth-of-type(2) { animation-delay: .7s; }
+  #vload path:nth-of-type(3) { animation-delay: 1.4s; }
+  @keyframes vloadStar { 0%, 100% { opacity: .3; transform: scale(.86); } 40% { opacity: 1; transform: scale(1.12); } }
+  /* 拍摄参数行（EXIF，懒取）：位于文件名行上方，更小更淡 */
+  #cap2 {
+    position: absolute; left: 0; right: 0; bottom: 24px; padding: 2px 12px;
+    font: 11px 'Cascadia Code', Consolas, monospace; color: #5d6b80; text-align: center; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  }
+  .nav {
+    position: absolute; top: 50%; transform: translateY(-50%); z-index: 2;
+    width: 34px; height: 52px; border: 0; border-radius: 7px;
+    background: rgba(20,25,35,.6); color: #d7deea;
+    display: flex; align-items: center; justify-content: center;
+    cursor: var(--pch, pointer); transition: opacity .2s;
+  }
+  .nav:hover { background: rgba(70,110,190,.45); }
+  #navL { left: 8px; } #navR { right: 8px; }
+  #btnExit {
+    position: absolute; top: 8px; right: 8px; z-index: 2;
+    width: 26px; height: 26px; border: 0; border-radius: 6px;
+    background: rgba(20,25,35,.6); color: #d7deea; cursor: var(--pch, pointer);
+    display: flex; align-items: center; justify-content: center;
+    transition: opacity .2s;
+  }
+  #btnPlay {
+    position: absolute; top: 8px; right: 42px; z-index: 2;
+    width: 26px; height: 26px; border: 0; border-radius: 6px;
+    background: rgba(20,25,35,.6); color: #d7deea; cursor: var(--pch, pointer);
+    display: flex; align-items: center; justify-content: center;
+    transition: opacity .2s;
+  }
+  #btnExit:hover { background: rgba(255,107,102,.35); }
+  #btnPlay:hover { background: rgba(70,110,190,.45); }
+  /* 轮播/大图控件淡出：指针不在面板上时 ‹›/✕/▶/读数 隐去（沉浸看图）。opacity 保布局。
+     首页顶栏常驻——用户 2026-10-21 澄清：要隐藏的是轮播控件 */
+  body.vhide .nav, body.vhide #btnExit, body.vhide #btnPlay, body.vhide #cap, body.vhide #cap2 { opacity: 0; pointer-events: none; }
+
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,.14); border-radius: 4px; }
+  /* 新增动画（dz-hot 呼吸/视频三星）尊重系统减弱动效：停帧半亮，静态 shadow 兜底。
+     （fx 换帧动画为插件既有行为，不在本块管辖——保持原状） */
+  @media (prefers-reduced-motion: reduce) {
+    #app.dz-hot, #film.dz-hot, #vload path { animation: none; }
+    #vload path { opacity: .6; }
+  }
+
+  /* 清空确认条：菜单项点击后画布菜单必关（固有行为），二次确认挪进面板内。
+     贴在面板底部，6 秒自动消失；Esc/取消可关 */
+  #confirm {
+    position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3;
+    display: flex; align-items: center; gap: 8px; padding: 7px 10px;
+    border-radius: 7px; background: rgba(64,18,18,.92);
+    box-shadow: inset 0 0 0 1px rgba(255,107,102,.4), 0 2px 10px rgba(0,0,0,.4);
+    font-size: 11px; color: #f3c9c9;
+  }
+  #confirm .sp { flex: 1; }
+  #confirm .btn:hover { background: rgba(255,107,102,.25); }
+  #cfYes { color: #FF6B66; font-weight: 600; }
+
+  /* 多选移除：格子勾选圈 + 选中态 + 底部操作条（与确认条同位不同时出现） */
+  .cell .ck {
+    position: absolute; top: 4px; right: 4px; z-index: 2;
+    width: 17px; height: 17px; border-radius: 50%;
+    background: rgba(0,0,0,.55); color: #fff;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); pointer-events: none;
+  }
+  .cell .ck.on { background: rgba(70,130,240,.95); box-shadow: none; }
+  .cell.selp { box-shadow: inset 0 0 0 2px rgba(110,168,255,.85); }
+  .cell.selp img, .cell.selp video { opacity: .55; }
+  #selbar {
+    position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 3;
+    display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+    border-radius: 7px; background: rgba(24, 32, 46, .95);
+    box-shadow: inset 0 0 0 1px rgba(110,168,255,.35), 0 2px 10px rgba(0,0,0,.4);
+    font-size: 11px; color: #c9d4e4;
+  }
+  #selbar .sp { flex: 1; }
+
+  /* ＋添加 弹层：文件夹/文件 二选一（面板内自绘——sandbox 无系统弹窗） */
+  #addPop {
+    position: absolute; top: 36px; right: 8px; z-index: 4;
+    display: flex; flex-direction: column; min-width: 168px; padding: 4px;
+    border-radius: 8px; background: rgba(24, 30, 41, .97);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.1), 0 8px 28px rgba(0,0,0,.5);
+  }
+  #addPop .btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
+  #addPop .hint { font: 11px 'Cascadia Code', Consolas, monospace; color: #66748a; }
+
+  /* 相册弹层（§11 MA2）：相册列表（✓当前）+ 新建 + 行内重命名/删除 + 发送到屏幕 */
+  #albumPop {
+    position: absolute; top: 36px; left: 8px; z-index: 4;
+    display: flex; flex-direction: column; min-width: 210px; max-height: 70%; overflow-y: auto;
+    padding: 4px; border-radius: 8px; background: rgba(24, 30, 41, .97);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.1), 0 8px 28px rgba(0,0,0,.5);
+  }
+  #albumPop .arow { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 5px; }
+  #albumPop .arow:hover { background: rgba(255,255,255,.07); }
+  #albumPop .arow .nm {
+    flex: 1; min-width: 0; text-align: left; border: 0; padding: 1px 2px; border-radius: 4px;
+    background: transparent; color: #dfe6f0; font: 11px 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: var(--pch, pointer);
+  }
+  #albumPop .arow .nm input {
+    width: 100%; border: 0; padding: 1px 3px; border-radius: 4px;
+    background: rgba(0,0,0,.4); color: #fff; font: 11px 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+    outline: 1px solid rgba(110,168,255,.6);
+  }
+  #albumPop .arow .ok { flex: none; color: #AAC9FF; display: inline-flex; }
+  #albumPop .mini { flex: none; border: 0; border-radius: 4px; padding: 1px 5px;
+    background: transparent; color: #66748a; font-size: 11px; cursor: var(--pch, pointer); }
+  #albumPop .mini:hover { background: rgba(255,255,255,.1); color: #fff; }
+  #albumPop .mini.del:hover { background: rgba(255,107,102,.2); color: #FF6B66; }
+  #albumPop .sect { font: 11px 'Cascadia Code', Consolas, monospace; color: #5b6675; padding: 5px 6px 2px; }
+  #albumPop .btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="bar">
+    <span class="ttl">相册</span>
+    <button id="albName" title="切换 / 管理相册">…</button>
+    <span class="cnt" id="cnt"></span>
+    <span class="sp"></span>
+    <button class="btn" id="btnAdd" title="添加文件夹或文件（引用原路径，不复制）">＋添加</button>
+    <button class="btn" id="btnRefresh" title="重新扫描已链接的文件夹">刷新</button>
+    <button class="btn" id="btnSlide" title="全屏轮播（Esc 退出）">放映</button>
+  </div>
+
+  <div id="empty">
+    <div class="dz">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10.5 3 12.2 8.8 18 10.5 12.2 12.2 10.5 18 8.8 12.2 3 10.5 8.8 8.8Z"/><path d="M24 3.8 24.9 6.9 28 7.8 24.9 8.7 24 11.8 23.1 8.7 20 7.8 23.1 6.9Z"/><path d="M14.2 18.5 15.5 22.7 19.7 24 15.5 25.3 14.2 29.5 12.9 25.3 8.7 24 12.9 22.7Z"/></svg>
+      <b>把图片 / 视频拖到面板上</b>引用原路径入册，不复制文件</div>
+    <div class="row">
+      <button class="btn" id="btnEmptyAdd">新建相册 / 选择相册…</button>
+    </div>
+  </div>
+
+  <div id="addPop" hidden>
+    <button class="btn" id="addFolder">添加文件夹…<span class="hint">整个目录引用</span></button>
+    <button class="btn" id="addFiles">添加文件…<span class="hint">可多选</span></button>
+  </div>
+
+  <div id="albumPop" hidden></div>
+
+  <div id="selbar" hidden>
+    <span id="selCnt">已选 0 项</span><span class="sp"></span>
+    <button class="btn" id="selAll">全选</button>
+    <button class="btn warn" id="selRm">移除</button>
+    <button class="btn" id="selDone">完成</button>
+  </div>
+
+  <div id="grid" hidden></div>
+
+  <div id="confirm" hidden>
+    <span id="cfText">确认清空相册？</span><span class="sp"></span>
+    <button class="btn" id="cfYes">清空</button>
+    <button class="btn" id="cfNo">取消</button>
+  </div>
+</div>
+
+<div id="viewer" hidden>
+  <div id="stage"></div>
+  <div id="vload" hidden>
+    <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M10.5 3 12.2 8.8 18 10.5 12.2 12.2 10.5 18 8.8 12.2 3 10.5 8.8 8.8Z"/><path d="M24 3.8 24.9 6.9 28 7.8 24.9 8.7 24 11.8 23.1 8.7 20 7.8 23.1 6.9Z"/><path d="M14.2 18.5 15.5 22.7 19.7 24 15.5 25.3 14.2 29.5 12.9 25.3 8.7 24 12.9 22.7Z"/></svg>
+  </div>
+  <button class="nav" id="navL" aria-label="上一张"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.5 5.5 8l4.5 4.5"/></svg></button>
+  <button class="nav" id="navR" aria-label="下一张"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg></button>
+  <button id="btnPlay" title="从当前张开始自动放映" hidden aria-label="放映"><svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor" aria-hidden="true"><path d="M5 3.2v9.6l8-4.8z"/></svg></button>
+  <button id="btnExit" aria-label="退出放映"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg></button>
+  <div id="cap"></div>
+  <div id="cap2"></div>
+</div>
+
+<div id="film">
+  <div class="sprockets"></div>
+  <div id="filmStrip"><canvas id="filmCv"></canvas></div>
+  <div class="sprockets"></div>
+</div>
+
+<script src="desk.js"></script>
+<script>
+(function () {
+  'use strict';
+  /* 线性图标族（与画布菜单 16px/线宽2 同语言；2026-10-31 令牌轮替换 ‹›▶✕✓✎ 文本字形） */
+  var ICO = {
+    check:  '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
+    play:   '<svg viewBox="0 0 16 16" width="10" height="10" fill="currentColor"><path d="M5 3.2v9.6l8-4.8z"/></svg>',
+    x:      '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
+    pencil: '<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13l.9-3.2L10.3 3.4a1.4 1.4 0 0 1 2 2L5.9 11.8 3 13z"/></svg>'
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var grid = $('grid'), empty = $('empty'), viewer = $('viewer'), stage = $('stage'), cap = $('cap');
+  var cnt = $('cnt');
+
+  var items = [];        // {path,name,kind,size,mtime,url,f,miss}——f=1 文件夹快照来源
+  var folders = [];      // 已链接文件夹（字符串路径）
+  var mode = 'grid';     // grid | viewer | slide
+  var cur = 0;
+  var slideTimer = 0;
+  var saveT = 0;
+  var booted = false, gotItems = false, gotFolders = false;
+
+  // ---------- 相册化（GALLERY-PLAN §11） ----------
+  // 相册 = 插件级全局命名空间实体（gkv 键 a:<id>:items/folders/view/fx + 注册表 albums）；
+  // 面板 = 展示窗口，实例 kv 只存 albumId 绑定指针。多面板绑同一相册 = 同一份数据
+  // （kv.sync g: 广播保持收敛，含放映进度——「双屏直播放映」）。
+  var albumId = null;    // null=boot 未决；''=未绑定（有库但本面板未选）；'a…'=已绑定
+  var albums = [];       // [{id,name}]
+  var SPACES = [];       // 工作区清单缓存（发送到工作区；boot 预取）
+  var excl = new Set();  // 本相册排除集（多选移除的 f=1 条目路径——文件夹快照重放不得复活；
+                         // 手动再拖入/pick 同路径=用户明确动作，自动解除排除）
+  var selMode = false;   // 多选移除模式（网格点格=勾选；底栏 全选/移除/完成）
+  var selSet = new Set();
+  function gkey(k) { return 'a:' + albumId + ':' + k; }
+  function albumName(id) {
+    for (var i = 0; i < albums.length; i++) if (albums[i].id === id) return albums[i].name;
+    return '';
+  }
+  function saveAlbums() { desk.storage.global.set('albums', JSON.stringify(albums)); }
+
+  // ---------- 持久化（去抖；配额 5MB——只存条目元数据，媒体本体不入 kv） ----------
+  // 内容键在全局命名空间（跟相册走）；配额宿主侧按插件全实例+全局合计
+  function save() {
+    clearTimeout(saveT);
+    saveT = setTimeout(function () {
+      if (!albumId) return;
+      desk.storage.global.set(gkey('items'), JSON.stringify(items));
+      desk.storage.global.set(gkey('folders'), JSON.stringify(folders));
+      desk.storage.global.set(gkey('excl'), JSON.stringify(Array.from(excl)));
+    }, 400);
+  }
+
+  function normIt(e, fromFolder) {
+    return { path: e.path, name: e.name, kind: e.kind === 'video' ? 'video' : 'img',
+             size: e.size, mtime: e.mtime, url: e.url, f: fromFolder ? 1 : 0 };
+  }
+
+  // 手动来源（挑文件/拖入）追加式入册，按 path 去重；同路径曾被移除（在排除集）则解除
+  // 排除——用户亲手再加=明确意愿，压过此前的移除
+  function addEntries(list) {
+    var known = {};
+    items.forEach(function (it) { known[it.path] = 1; });
+    var add = 0;
+    (list || []).forEach(function (e) {
+      if (!e || !e.url || known[e.path]) return;
+      known[e.path] = 1;
+      excl.delete(e.path);
+      items.push(normIt(e, false));
+      add++;
+    });
+    if (add) { gridDirty = true; syncMenu(); }
+    return add;
+  }
+
+  // 文件夹来源整段替换（快照语义：盘上增删/改名自动收敛），f=0 的手动条目不动；
+  // 排除集内的路径不复活（多选移除对文件夹来源的持久语义）
+  function applyFolderSnapshot(lists) {
+    var seen = {};
+    var out = items.filter(function (it) { return it.f !== 1; });
+    out.concat([]).forEach(function (it) { seen[it.path] = 1; });
+    lists.forEach(function (fs) {
+      (fs || []).forEach(function (e) {
+        if (!e || !e.url || seen[e.path] || excl.has(e.path)) return;
+        seen[e.path] = 1;
+        out.push(normIt(e, true));
+      });
+    });
+    items = out;
+    gridDirty = true;
+    render();
+    save();
+    syncMenu();
+  }
+
+  function refreshFolders() {
+    if (!folders.length) return;
+    var lists = new Array(folders.length), waiting = folders.length;
+    folders.forEach(function (fp, i) {
+      desk.media.list(fp).then(function (r) { lists[i] = r.files; done(); },
+                               function () { lists[i] = []; done(); });   // scope 丢/目录没了：条目留占位
+    });
+    function done() { if (--waiting === 0) applyFolderSnapshot(lists); }
+  }
+
+  // ---------- 选择 / 拖入 ----------
+  function pickFolder() {
+    desk.media.pick({ folder: true }).then(function (r) {
+      if (!r.folder || !r.folder.path) return;
+      if (folders.indexOf(r.folder.path) < 0) folders.push(r.folder.path);
+      save();
+      refreshFolders();   // pick 已在宿主侧授权+映射；刷新拿权威清单
+    }).catch(function () { /* cancel */ });
+  }
+  function pickFiles() {
+    desk.media.pick({ multiple: true }).then(function (r) {
+      addEntries(r.files);
+      render();
+      save();
+    }).catch(function () { /* cancel */ });
+  }
+  desk.media.onDrop(function (files) {
+    document.getElementById('app').classList.remove('dz-hot');   // 悬停高亮随入册清除
+    document.getElementById('film').classList.remove('dz-hot');
+    addEntries(files);
+    render();
+    save();
+  });
+  // 实时跟随（G3-P1）：授权文件夹增删/改名/编辑 → 宿主去抖推送 → 重新收敛快照。
+  // 文件夹被删也会推一次（list 拒绝 → 该源 f=1 条目清空）。
+  desk.media.onChanged(function () {
+    if (folders.length) refreshFolders();
+  });
+  // 拖入悬停反馈：宿主 DragOver 命中推送（OS 拖动 iframe 收不到 dragover）——
+  // 高亮告知"现在松手会被接住"，副屏缩放面板上不再盲拖（展开态=#app，折叠态=#film）
+  desk.media.onDragOver(function (on) {
+    document.getElementById('app').classList.toggle('dz-hot', on);
+    document.getElementById('film').classList.toggle('dz-hot', on);
+  });
+
+  // ---------- 渲染 ----------
+  var savedScroll = 0;   // viewer 打开时 grid 被 display:none，scrollTop 会丢，先存
+  function render() {
+    if (document.body.classList.contains('mini')) renderFilm();   // 折叠态只刷新胶片
+    cnt.textContent = items.length
+      ? items.length + ' 项' + (folders.length ? ' · ' + folders.length + ' 源' : '') : '';
+    $('btnSlide').disabled = $('btnRefresh').disabled = !items.length;
+    empty.hidden = !!items.length;
+    if (mode !== 'grid' && !grid.hidden) savedScroll = grid.scrollTop;
+    grid.hidden = !items.length || mode !== 'grid';
+    viewer.hidden = mode === 'grid';
+    $('btnPlay').hidden = mode !== 'viewer';   // ▶ 只在大图模式（放映模式本身就在自动播）
+    if (mode === 'grid') { if (!renderGrid()) grid.scrollTop = savedScroll; }
+  }
+
+  // ---------- 网格窗口化渲染（真机 184 张原图全量 DOM → 滚动卡顿，2026-10-21） ----------
+  // 每批 PAGE 格，哨兵 IntersectionObserver 滚近预载（rootMargin 800px）；图/视频缩略的
+  // src 都延迟到接近视口再设（视频=宿主 Shell 首帧 JPEG，网格不再挂 <video>）。格子是定尺寸
+  // （track 宽×aspect-ratio），图片 src 同视频一样近视口才设 + 异步解码——补批时
+  // 一次性挂 60 个 src 会让 loading=lazy 的 ~3000px 预取边距全量取回解码，滚动撞上
+  // 补批就顿一下（真机 2026-10-21 实感"还是卡"的主源）。**数据没变不重建**（gridDirty）：
+  // 每次 viewer 退出都 innerHTML='' 全量重建 184 格是另一处真机卡顿源。
+  var PAGE = 40;
+  var rendered = 0;
+  var gridDirty = true;   // 数据变化点（入册/快照/清理/清空）置位，renderGrid 重建后复位
+  var lazyIO = null, tailEl = null;
+
+  // 行高显式同步：grid-auto-rows = 首列宽（正方形格）。面板伸缩/滚动条出现都会改列宽，
+  // ResizeObserver(contentRect) 跟随；不用 aspect-ratio 让轨道自算——Chromium 不采用
+  // （auto 行按内容贡献定高，格子溢出行轨道逐行叠压，浏览器台架 93px 格/26px 行实锤）
+  function gridGeom() {
+    var cols = getComputedStyle(grid).gridTemplateColumns.split(' ');
+    var first = parseFloat(cols[0]);
+    return { n: first > 0 ? cols.length : 0, pitch: first > 0 ? first + 6 : 0 };
+  }
+  function syncRows() {
+    if (!grid.children.length) return;
+    var g = gridGeom();
+    if (g.n) grid.style.gridAutoRows = (g.pitch - 6) + 'px';
+  }
+  function renderedHeight() {
+    var g = gridGeom();
+    return g.n ? Math.ceil(rendered / g.n) * g.pitch : 0;
+  }
+  // 占位尾巴：未渲染的行数 × 行距。总高自始恒定（实体格与尾巴 1:1 兑换）——增量补批
+  // 不再改变 scrollHeight，滚动条不再中途重算跳变（真机"滚动条跳几下"修复）
+  function updateTail() {
+    if (!tailEl) return;
+    var g = gridGeom();
+    if (!g.n) return;
+    var rowsTotal = Math.ceil(items.length / g.n);
+    var rowsDone = Math.ceil(rendered / g.n);
+    tailEl.style.height = Math.max(0, (rowsTotal - rowsDone) * g.pitch) + 'px';
+    tailEl.hidden = rendered >= items.length;
+  }
+  if (typeof ResizeObserver !== 'undefined')
+    new ResizeObserver(function () { syncRows(); updateTail(); }).observe(grid, { box: 'content-box' });
+  // 补批触发：滚到距【已实体化内容底】600px 内再补一批。不能量 scrollHeight（含尾巴，
+  // 量的是全量底——真机实锤滚到加载内容的尽头也不会触发，尾巴占了整个未加载区）
+  grid.addEventListener('scroll', function () {
+    if (rendered >= items.length) return;
+    if (renderedHeight() - grid.scrollTop - grid.clientHeight < 600) appendCells(PAGE);
+  }, { passive: true });
+
+  function buildCell(it, i) {
+    var c = document.createElement('div');
+    c.className = 'cell' + (it.miss ? ' miss' : '') + (selMode && selSet.has(it.path) ? ' selp' : '');
+    c.dataset.i = i;
+    c.title = it.miss ? it.name + '（文件不存在）' : it.name;
+    if (selMode) {
+      var ck = document.createElement('span');
+      ck.className = 'ck' + (selSet.has(it.path) ? ' on' : '');
+      ck.innerHTML = selSet.has(it.path) ? ICO.check : '';
+      c.appendChild(ck);
+    }
+    if (!it.miss) {
+      var im = document.createElement('img');
+      im.decoding = 'async'; im.alt = it.name;
+      // 网格一律走宿主缩略图（图 GDI/HEIC 转码、视频 Shell 首帧）：原图 2-5MB 直解码、
+      // 视频 <video> preload=metadata 起 WebView2 媒体栈+宿主 UI 线程同步供流，7 个视频
+      // 同屏 = 整个北辰卡死（真机 2026-10-24）。大图/放映仍用原 url 真播。
+      // v=mtime 缓存穿透：文件被编辑后 mtime 变 → 新 URL → 宿主按新键重生成缩略、
+      // 浏览器旧缓存自然失效（URL 不带 mtime 时编辑后一天内都是旧图）。
+      // src 由 lazyIO 在接近视口时设置（loading=lazy 的预取边距 ~3000px 太宽，
+      // 补批瞬间挂 src = 整批同时取回解码 = 滚动顿挫）
+      im.dataset.ls = it.url + '?th=320&v=' + (it.mtime || 0);
+      if (it.kind === 'video') {
+        // 视频缩略未生成时宿主回 404（后台 STA 线程 demux 首帧，秒级）——有限重试渐进
+        // 亮起；超限保留 ▶ 占位黑格。不标 miss：文件在不在由 viewer 的真 <video> 判
+        var tries = 0;
+        im.addEventListener('error', function () {
+          if (tries++ < 12) setTimeout(function () {
+            im.src = im.dataset.ls + '&r=' + tries;   // 变 URL 穿透可能的 404 缓存
+          }, 700);
+        });
+      } else {
+        im.addEventListener('error', function () { it.miss = 1; c.classList.add('miss'); im.remove(); syncMenu(); });
+      }
+      c.appendChild(im);
+      if (it.kind === 'video') {
+        var b = document.createElement('i');
+        b.className = 'vd'; b.innerHTML = ICO.play;
+        c.appendChild(b);
+      }
+    }
+    c.addEventListener('click', function () {
+      if (selMode) { toggleSel(it.path, c); return; }
+      if (!it.miss) openViewer(i);
+    });
+    return c;
+  }
+
+  function appendCells(n) {
+    var frag = document.createDocumentFragment();
+    var end = Math.min(items.length, rendered + n);
+    for (; rendered < end; rendered++) frag.appendChild(buildCell(items[rendered], rendered));
+    grid.insertBefore(frag, tailEl || null);   // 实体格必须排在尾巴前
+    syncRows();   // 滚动条出现/消失会改列宽，补批后重对齐行高
+    updateTail(); // 实体格进一格，尾巴缩一行——总高不变
+    if (lazyIO) grid.querySelectorAll('[data-ls]:not([src])')
+      .forEach(function (el) { lazyIO.observe(el); });
+  }
+
+  // 空闲预载：小批（6/拍）把缩略图 src 提前挂上——滚动开始前图已取好解码好，滚动期
+  // 零取图零解码。画布页与同源插件 iframe 共享渲染进程主线程、宿主供给共享 UI 线程，
+  // 相册滚动期的任何集中工作都会拖顿整个北辰（真机实锤），空闲摊平是根治思路。
+  // 近视口 IO 保留兜底（预载没跑完就快速滚动时先挂临界的）。
+  var preloadRun = 0;
+  function idlePreload() {
+    var my = ++preloadRun;
+    (function step() {
+      if (my !== preloadRun) return;
+      var pend = grid.querySelectorAll('[data-ls]:not([src])');
+      for (var k = 0; k < 6 && k < pend.length; k++) pend[k].src = pend[k].dataset.ls;
+      if (pend.length > 6) (window.requestIdleCallback || function (f) { setTimeout(f, 60); })(step);
+    })();
+  }
+
+  // 返回 true=重建了；false=数据没变只复位滚动（render 依赖）
+  function renderGrid() {
+    if (!gridDirty && grid.children.length) return false;
+    gridDirty = false;
+    var keepScroll = grid.hidden ? savedScroll : grid.scrollTop;
+    if (lazyIO) { lazyIO.disconnect(); lazyIO = null; }
+    grid.innerHTML = '';
+    rendered = 0;
+    // 近视口才挂 src（图/视频同路）：rootMargin 要窄于 loading=lazy 的 ~3000px 默认
+    lazyIO = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        var t = e.target;
+        lazyIO.unobserve(t);
+        if (!t.src) t.src = t.dataset.ls;   // 预载可能已挂同值
+      });
+    }, { root: grid, rootMargin: '500px' });
+    // 尾巴先立（首批补批后 updateTail 撑出全量高度，滚动条自始稳定）
+    tailEl = document.createElement('div');
+    tailEl.id = 'gtail';
+    grid.appendChild(tailEl);
+    // 恢复滚动位置：按已实体化高度补批次到盖住原视口后回填 scrollTop
+    do { appendCells(PAGE); }
+    while (rendered < items.length && renderedHeight() < keepScroll + grid.clientHeight + 200);
+    grid.scrollTop = keepScroll;
+    idlePreload();
+    return true;
+  }
+
+  // ---------- 大图 / 放映 ----------
+  function stopSlide() { clearTimeout(slideTimer); slideTimer = 0; }
+  function exitToGrid() { stopSlide(); mode = 'grid'; document.body.classList.remove('vhide'); render(); }
+  function openViewer(i) { if (selMode) return; stopSlide(); mode = 'viewer'; cur = i; hideConfirm(); document.body.classList.remove('vhide'); render(); advance(0); }
+  function startSlide() { if (selMode) return; mode = 'slide'; cur = items.length ? cur % items.length : 0; hideConfirm(); document.body.classList.remove('vhide'); render(); advance(0); }
+
+  // ---------- 舞台换帧（双层交接） ----------
+  // 新帧建好后先解码（img.decode / loadeddata，1.6s 超时兜底），就绪才进场并让旧帧
+  // 出场——旧帧全程停留，任何动画/直切下都不露底色（黑屏闪烁根治）。stageBusy 防叠帧。
+  var FXS = [['fade', '淡入淡出'], ['slide', '滑动'], ['zoom', '缩放'], ['none', '无动画'], ['random', '随机']];
+  var fx = 'fade';
+
+  // ---------- 拍摄参数行（EXIF，懒取缓存；按 path|mtime 键，编辑后自动重取） ----------
+  var exifCache = {};
+  function showExif(it) {
+    var cap2 = $('cap2');
+    cap2.textContent = '';
+    if (it.kind !== 'img') return;
+    var key = it.path + '|' + (it.mtime || 0);
+    var apply = function (e) {
+      if (!e) return;
+      var parts = [];
+      if (e.date) parts.push(e.date);
+      if (e.model) parts.push(e.model);
+      ['f', 'exp', 'iso', 'focal'].forEach(function (k) { if (e[k]) parts.push(e[k]); });
+      if (e.dim) parts.push(e.dim + 'px');
+      cap2.textContent = parts.join(' · ');
+    };
+    if (exifCache[key] !== undefined) return apply(exifCache[key]);
+    var want = cur;   // 防串位：应答回来时已翻页则丢弃
+    desk.media.exif(it.path).then(function (e) {
+      exifCache[key] = e || null;
+      if (want === cur) apply(e);
+    }).catch(function () { exifCache[key] = null; });
+  }
+
+  function fxLabel() { for (var i = 0; i < FXS.length; i++) if (FXS[i][0] === fx) return FXS[i][1]; return FXS[0][1]; }
+  // random=每次换帧从三种动画里抽（不含"无动画"）；CSS 按 body[data-fx] 匹配 → 逐帧写解析值
+  function resolveFx() {
+    if (fx !== 'random') return fx;
+    var pool = ['fade', 'slide', 'zoom'];
+    return pool[Math.floor(Math.random() * pool.length)];
+  }
+  function applyFx(v) { document.body.dataset.fx = v || (fx === 'random' ? 'fade' : fx); }
+  var stageBusy = 0;
+
+  function advance(dir) {
+    // 迭代跳过缺失项（递归 nav 在"连续大量缺失"时栈溢出；全缺失则退回网格）
+    var guard = 0;
+    while (items.length && items[cur] && items[cur].miss && guard++ < items.length)
+      cur = (cur + 1) % items.length;
+    var it = items[cur];
+    if (!it || it.miss) return exitToGrid();
+    if (stageBusy) return;   // 换帧进行中（≤~0.6s）：忽略新输入防叠帧
+    stageBusy = 1;
+    var bust = it.mtime ? '?v=' + it.mtime : '';
+    var el, ready;
+    var vl = $('vload');   // 视频缓冲三星（图片一进 advance 即隐，视频首帧/缓冲再亮）
+    vl.hidden = true;
+    if (it.kind === 'video') {
+      el = document.createElement('video');
+      el.src = it.url + bust; el.controls = true; el.autoplay = true; el.muted = true; el.playsInline = true;
+      el.addEventListener('error', function () { it.miss = 1; syncMenu(); });
+      if (mode === 'slide') el.addEventListener('ended', function () { cur = (cur + 1) % items.length; advance(1); });
+      // 缓冲指示：首帧等 loadeddata 与中途 waiting/stalled 都亮三星；恢复播放即隐
+      vl.hidden = false;
+      ['loadeddata', 'playing', 'canplay', 'ended', 'error'].forEach(function (ev) {
+        el.addEventListener(ev, function () { vl.hidden = true; });
+      });
+      el.addEventListener('waiting', function () { vl.hidden = false; });
+      el.addEventListener('stalled', function () { vl.hidden = false; });
+      ready = new Promise(function (r) {
+        el.addEventListener('loadeddata', r, { once: true });
+        el.addEventListener('error', r, { once: true });
+      });
+    } else {
+      el = document.createElement('img');
+      el.alt = it.name; el.draggable = false; el.src = it.url + bust;
+      el.addEventListener('error', function () { it.miss = 1; syncMenu(); });
+      if (mode !== 'slide') el.addEventListener('click', function () { nav(1); });
+      ready = el.decode ? el.decode().catch(function () { }) : Promise.resolve();
+    }
+    Promise.race([ready, new Promise(function (r) { setTimeout(r, 1600); })]).then(function () {
+      cap.textContent = it.name + ' · ' + (cur + 1) + '/' + items.length;
+      showExif(it);   // 拍摄参数行（懒取；到位即填）
+      var useFx = resolveFx();
+      applyFx(useFx);   // random 逐帧解析
+      var dx = (dir >= 0 ? 70 : -70) + 'px';
+      if (useFx === 'slide') el.style.setProperty('--dx', dx);
+      el.classList.add('fx-in');
+      var old = stage.querySelector('img, video');
+      if (old) {
+        if (useFx === 'slide') old.style.setProperty('--dx', dx);
+        old.classList.add('fx-out');
+        setTimeout(function () { old.remove(); }, 520);
+      }
+      stage.appendChild(el);
+      stageBusy = 0;
+      if (it.miss) { advance(1); return; }   // 就绪即失败：接下一张
+      if (mode === 'slide' && it.kind === 'img') {
+        clearTimeout(slideTimer);   // 防御：任何残留旧计时器（view 同步采用等入口）不得叠加
+        slideTimer = setTimeout(function () { cur = (cur + 1) % items.length; advance(1); }, 5000);
+      }
+      saveView();   // 相册级 view：手动翻页与放映每帧都广播（5s 级节奏，直写）
+    });
+  }
+
+  function nav(d) {
+    if (!items.length) return exitToGrid();
+    stopSlide();
+    cur = (cur + d + items.length) % items.length;
+    advance(d);
+  }
+
+  // 相册级 view（拍板④跟相册走）：翻页/放映每帧直写（载荷 ~30B、5s 级节奏，不去抖）。
+  // 同相册其他面板经 kv.sync g:a:<id>:view 收敛——两屏放映严格锁步
+  function viewStr() { return JSON.stringify({ i: cur, m: mode }); }
+  var lastView = '';
+  function saveView() {
+    if (!albumId || !booted) return;
+    var s = viewStr();
+    if (s === lastView) return;
+    lastView = s;
+    desk.storage.global.set(gkey('view'), s);
+  }
+
+  // 键盘：capture 阶段先于 desk.js 的 Esc bubble 转发（canvas 收单只关菜单，这里要关 弹层/viewer/确认条/选择模式）
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') {
+      var cf = $('confirm');
+      if (cf && !cf.hidden) { e.stopPropagation(); hideConfirm(); return; }
+      if (selMode) { e.stopPropagation(); exitSelMode(); return; }
+      var ap = $('albumPop');
+      if (ap && !ap.hidden) { e.stopPropagation(); hideAlbumPop(); return; }
+      ap = $('addPop');
+      if (ap && !ap.hidden) { e.stopPropagation(); ap.hidden = true; return; }
+      if (mode !== 'grid') { e.stopPropagation(); exitToGrid(); }
+      return;
+    }
+    if (selMode) return;   // 选择模式不翻页
+    if (mode === 'grid') return;
+    if (e.key === 'ArrowLeft') nav(-1);
+    else if (e.key === 'ArrowRight') nav(1);
+  }, true);
+
+  // ---------- 菜单 / 清理 ----------
+  var confirmEl, confirmT = 0, confirmYes = null;
+  // 菜单陈旧根治（真机 2026-10-24「清理失效项/移除项目有时候点不动」）：右键菜单是
+  // setMenu 时刻的静态快照（画布侧不回询插件），而这两项的 disabled 依赖运行时状态
+  // （items.length、it.miss）——缩略失败点亮 miss、boot/快照收敛/拖入改 items 后不重推
+  // 的话，网格明明黑格一片菜单却还是旧态（此前只有切相册/切动画/进出选择模式会碰巧
+  // 重推，故"有时候"才正常）。所有状态变化点统一走 syncMenu；计划式去抖 300ms 把
+  // error 风暴（一批缩略同挂）合并成一推，首轮触发必达不无限顺延。菜单开着期间的
+  // 重推由 SDK 暂存到菜单关闭（desk.js v0.10.2），不会吞掉本次点击
+  var menuSyncT = 0;
+  function syncMenu() {
+    if (menuSyncT) return;
+    menuSyncT = setTimeout(function () { menuSyncT = 0; desk.panel.setMenu(buildMenu()); }, 300);
+  }
+  function showConfirm(text, onYes) {
+    confirmEl = confirmEl || $('confirm');
+    $('cfText').textContent = text;
+    confirmYes = onYes;
+    confirmEl.hidden = false;
+    clearTimeout(confirmT);
+    confirmT = setTimeout(hideConfirm, 6000);
+  }
+  function hideConfirm() { clearTimeout(confirmT); if (confirmEl) confirmEl.hidden = true; confirmYes = null; }
+  function doClearAll() {
+    hideConfirm();
+    items = [];
+    folders = [];
+    gridDirty = true;
+    render();
+    save();
+    syncMenu();
+  }
+
+  function buildMenu() {
+    var albumSub = albums.map(function (a) {
+      return { label: a.name, check: a.id === albumId, action: function () { bindAlbum(a.id); } };
+    });
+    albumSub.push({ sep: true });
+    albumSub.push({ label: '新建相册…', action: function () { newAlbum(); } });
+    if (albumId) {
+      albumSub.push({ label: '重命名「' + albumName(albumId) + '」…', action: function () { openAlbumPop(albumId); } });
+      albumSub.push({ label: '删除「' + albumName(albumId) + '」', danger: true, action: deleteCurrentAlbum });
+    }
+    // 发送到工作区（用户反馈轮 2026-10-24：同工作区数据本就同步，跨工作区分发才有增量价值）。
+    // 无其他工作区=置灰展示（告知能力存在），有=子菜单勾选目标（切换动画同款形式）
+    var otherSpaces = SPACES.filter(function (s) { return !s.current; });
+    var spaceSub = otherSpaces.map(function (s) {
+      return { label: s.name, action: function () { desk.panel.toSpace(s.id); } };
+    });
+    return [
+      { label: '相册：' + (albumId ? (albumName(albumId) || '未命名') : '未选择'), sub: albumSub },
+      { sep: true },
+      { label: '添加文件夹…', action: pickFolder },
+      { label: '添加文件…', action: pickFiles },
+      { sep: true },
+      { label: '刷新', accel: 'F5', action: refreshFolders },
+      { label: selMode ? '退出选择' : '移除项目…', disabled: !selMode && !items.length,
+        action: function () { selMode ? exitSelMode() : enterSelMode(); } },
+      { label: '切换动画：' + fxLabel(), sub: FXS.map(function (x) {
+          return { label: x[1], check: fx === x[0], action: function () {
+              fx = x[0];
+              applyFx();
+              if (albumId) desk.storage.global.set(gkey('fx'), fx);
+              desk.panel.setMenu(buildMenu());   // 刷新勾选态
+            } };
+        }) },
+      { label: '清理失效项', disabled: !items.some(function (it) { return it.miss; }),
+        action: function () {
+          items = items.filter(function (it) { return !it.miss; });
+          gridDirty = true;
+          render(); save();
+          syncMenu();   // 清完无 miss 项：菜单应回到置灰态
+        } },
+      { sep: true },
+      otherSpaces.length ? { label: '发送到工作区', sub: spaceSub }
+        : { label: '发送到工作区（暂无其他工作区）', disabled: true },
+      { label: '清空相册', danger: true, disabled: !albumId, action: function () {
+          showConfirm('清空「' + albumName(albumId) + '」？将移除全部 ' + items.length + ' 项（仅出册，不动磁盘文件）', doClearAll);
+        } },
+    ];
+  }
+
+  // ---------- 启动 ----------
+  // ＋添加 弹层：文件夹/文件 二选一（合并按钮——用户 2026-10-22）。外点/Esc 关闭。
+  // 与相册弹层互斥（同屏只开一个）
+  function toggleAddPop(show) {
+    var ap = $('addPop');
+    var to = show === undefined ? ap.hidden : !!show;
+    if (to) hideAlbumPop();
+    ap.hidden = !to;
+  }
+  $('btnAdd').onclick = function () { toggleAddPop(); };
+  $('btnEmptyAdd').onclick = function () { toggleAddPop(); };
+  $('addFolder').onclick = function () { toggleAddPop(false); pickFolder(); };
+  $('addFiles').onclick = function () { toggleAddPop(false); pickFiles(); };
+  document.addEventListener('pointerdown', function (e) {
+    var ap = $('addPop');
+    if (ap.hidden || ap.contains(e.target)) return;
+    var t = e.target;
+    while (t) { if (t.id === 'btnAdd' || t.id === 'btnEmptyAdd') return; t = t.parentElement; }
+    ap.hidden = true;
+  }, true);
+  $('btnRefresh').onclick = refreshFolders;
+  $('btnSlide').onclick = startSlide;
+  $('navL').onclick = function () { nav(-1); };
+  $('navR').onclick = function () { nav(1); };
+  $('btnExit').onclick = exitToGrid;
+  $('btnPlay').onclick = startSlide;   // 大图模式 → 从当前张开始自动放映（保留位置）
+  // 确认即关条（在派发点统一收口——个别回调漏 hideConfirm 时确认条会僵到 6s 自动消失，
+  // 真机"移除确认后好几秒才消失"即此；先取回调再 hideConfirm：hideConfirm 会清掉引用）
+  $('cfYes').onclick = function () { var fn = confirmYes; hideConfirm(); if (fn) fn(); };
+  $('cfNo').onclick = hideConfirm;
+
+  // ---------- 相册 CRUD 与弹层（§11 MA2） ----------
+  function newAlbumId() { return 'a' + Date.now().toString(36) + Math.random().toString(36)[2, 5]; }
+  function uniqueName(base) {
+    var n = base, i = 2;
+    while (albums.some(function (a) { return a.name === n; })) n = base + ' ' + i++;
+    return n;
+  }
+  function newAlbum(silent) {
+    var id = newAlbumId();
+    albums.push({ id: id, name: uniqueName('相册') });
+    saveAlbums();
+    bindAlbum(id);
+    if (!silent) openAlbumPop(id);   // 新建即弹层，新行直接处于重命名编辑态
+    return id;
+  }
+  function renameAlbum(id, name) {
+    name = (name || '').trim().slice(0, 40);
+    if (!name) return;
+    for (var i = 0; i < albums.length; i++)
+      if (albums[i].id === id) { albums[i].name = name; break; }
+    saveAlbums();
+    onAlbumsChanged();
+  }
+  function deleteCurrentAlbum() {
+    var id = albumId;
+    if (!id) return;
+    showConfirm('删除相册「' + albumName(id) + '」？共 ' + items.length + ' 项仅出册，不动磁盘文件；已删除不可恢复',
+      function () {
+        albums = albums.filter(function (a) { return a.id !== id; });
+        saveAlbums();
+        desk.storage.global.del(gkey('items'));
+        desk.storage.global.del(gkey('folders'));
+        desk.storage.global.del(gkey('view'));
+        desk.storage.global.del(gkey('fx'));
+        bindAlbum(albums.length ? albums[0].id : '');
+        onAlbumsChanged();
+      });
+  }
+  // 绑定/切换相册：实例 kv 写指针；本地清场重读（应答驱动渲染）。booted 复位——
+  // gkv items/folders 应答只在 boot 状态机内被采用（切换=重新走一遍 boot）
+  function bindAlbum(id) {
+    stopSlide();
+    mode = 'grid';
+    albumId = id;
+    booted = false;
+    desk.storage.set('albumId', id || '');
+    items = [];
+    folders = [];
+    excl = new Set();
+    cur = 0;
+    gotItems = gotFolders = false;
+    lastView = '';
+    gridDirty = true;
+    exitSelMode(true);
+    onAlbumsChanged();
+    if (id) {
+      desk.storage.global.get(gkey('items'));
+      desk.storage.global.get(gkey('folders'));
+      desk.storage.global.get(gkey('excl'));
+      desk.storage.global.get(gkey('view'));
+      desk.storage.global.get(gkey('fx'));
+    } else render();   // 未绑定：空态
+  }
+  // 相册注册表/绑定变化后的 UI 收敛（顶栏名、菜单、弹层、胶片 title）
+  function onAlbumsChanged() {
+    var el = $('albName');
+    el.textContent = albumId ? (albumName(albumId) || '未命名') : '选择相册 ▾';
+    el.classList.toggle('na', !albumId);
+    $('empty').querySelector('.dz b').textContent = albumId ? '把图片 / 视频拖到面板上' : '选择或新建一个相册开始';
+    desk.panel.setMenu(buildMenu());
+    if (document.body.classList.contains('mini')) renderFilm();
+    if (!$('albumPop').hidden) renderAlbumPop();
+  }
+
+  // 相册弹层：列表（✓当前）+ 行内重命名（✎）+ 删除（✕，确认条）+ 新建 + 发送到屏幕
+  var albumEditId = null;
+  function hideAlbumPop() { $('albumPop').hidden = true; albumEditId = null; }
+  function openAlbumPop(editId) {
+    toggleAddPop(false);
+    albumEditId = editId || null;
+    renderAlbumPop();
+    $('albumPop').hidden = false;
+  }
+  function renderAlbumPop() {
+    var pop = $('albumPop');
+    pop.innerHTML = '';
+    if (albums.length) {
+      var sect = document.createElement('div');
+      sect.className = 'sect';
+      sect.textContent = '相册库 · ' + albums.length;
+      pop.appendChild(sect);
+    }
+    albums.forEach(function (a) {
+      var row = document.createElement('div');
+      row.className = 'arow';
+      if (albumEditId === a.id) {
+        var holder = document.createElement('div');
+        holder.className = 'nm';
+        var inp = document.createElement('input');
+        inp.value = a.name;
+        inp.maxLength = 40;
+        holder.appendChild(inp);
+        row.appendChild(holder);
+        var okBtn = document.createElement('button');
+        okBtn.className = 'mini'; okBtn.innerHTML = ICO.check; okBtn.title = '保存名称';
+        okBtn.onclick = function (ev) { ev.stopPropagation(); renameAlbum(a.id, inp.value); albumEditId = null; renderAlbumPop(); };
+        row.appendChild(okBtn);
+        setTimeout(function () { inp.focus(); inp.select(); }, 0);
+        inp.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter') { ev.stopPropagation(); renameAlbum(a.id, inp.value); albumEditId = null; renderAlbumPop(); }
+          if (ev.key === 'Escape') { ev.stopPropagation(); albumEditId = null; renderAlbumPop(); }
+        });
+      } else {
+        var nm = document.createElement('button');
+        nm.className = 'nm';
+        nm.textContent = a.name;
+        nm.title = a.id === albumId ? '当前相册' : '切换到此相册';
+        nm.onclick = function () { hideAlbumPop(); if (a.id !== albumId) bindAlbum(a.id); };
+        row.appendChild(nm);
+        if (a.id === albumId) {
+          var ok = document.createElement('span');
+          ok.className = 'ok'; ok.innerHTML = ICO.check;
+          row.appendChild(ok);
+        }
+        var ed = document.createElement('button');
+        ed.className = 'mini'; ed.innerHTML = ICO.pencil; ed.title = '重命名';
+        ed.onclick = function (ev) { ev.stopPropagation(); albumEditId = a.id; renderAlbumPop(); };
+        row.appendChild(ed);
+        var del = document.createElement('button');
+        del.className = 'mini del'; del.innerHTML = ICO.x; del.title = '删除相册';
+        del.onclick = function (ev) {
+          ev.stopPropagation();
+          if (a.id === albumId) { deleteCurrentAlbum(); return; }   // 删除当前走确认条
+          showConfirm('删除相册「' + a.name + '」？已删除不可恢复', function () {
+            albums = albums.filter(function (x) { return x.id !== a.id; });
+            saveAlbums();
+            onAlbumsChanged();
+          });
+        };
+        row.appendChild(del);
+      }
+      pop.appendChild(row);
+    });
+    var addBtn = document.createElement('button');
+    addBtn.className = 'btn';
+    addBtn.innerHTML = '＋ 新建相册<span class="hint">当前面板切换过去</span>';
+    addBtn.onclick = function () { newAlbum(); };
+    pop.appendChild(addBtn);
+    var otherSp = SPACES.filter(function (s) { return !s.current; });
+    if (albumId && otherSp.length) {
+      var sect2 = document.createElement('div');
+      sect2.className = 'sect';
+      sect2.textContent = '发送到工作区（建新面板同显本相册）';
+      pop.appendChild(sect2);
+      otherSp.forEach(function (s) {
+        var sb = document.createElement('button');
+        sb.className = 'btn';
+        sb.innerHTML = s.name + '<span class="hint">工作区</span>';
+        sb.onclick = function () { hideAlbumPop(); desk.panel.toSpace(s.id); };
+        pop.appendChild(sb);
+      });
+    }
+  }
+  $('albName').onclick = function () { openAlbumPop(); };
+  document.addEventListener('pointerdown', function (e) {
+    var ap = $('albumPop');
+    if (ap.hidden || ap.contains(e.target)) return;
+    var t = e.target;
+    while (t) { if (t.id === 'albName' || t.id === 'btnEmptyAdd') return; t = t.parentElement; }
+    hideAlbumPop();
+  }, true);
+
+  // ---------- 多选移除（用户反馈轮 2026-10-24） ----------
+  // 网格进入选择模式：点格=勾选，底栏 全选/移除/完成；Esc 退出。移除走红条确认；
+  // 文件夹来源（f=1）条目入排除集 excl——快照重放不复活；手动再加同路径自动解除排除
+  function enterSelMode() {
+    if (mode !== 'grid') exitToGrid();
+    hideAlbumPop(); hideConfirm();
+    selMode = true;
+    selSet = new Set();
+    gridDirty = true;
+    render();
+    updateSelBar();
+    desk.panel.setMenu(buildMenu());
+  }
+  function exitSelMode(silent) {
+    if (!selMode) return;
+    selMode = false;
+    selSet = new Set();
+    gridDirty = true;
+    if (!silent) render();
+    updateSelBar();
+    desk.panel.setMenu(buildMenu());
+  }
+  function toggleSel(path, cell) {
+    if (selSet.has(path)) { selSet.delete(path); cell.classList.remove('selp'); }
+    else { selSet.add(path); cell.classList.add('selp'); }
+    var ck = cell.querySelector('.ck');
+    if (ck) { ck.classList.toggle('on', selSet.has(path)); ck.innerHTML = selSet.has(path) ? ICO.check : ''; }
+    updateSelBar();
+  }
+  function selectAll() {
+    selSet = new Set();
+    items.forEach(function (it) { selSet.add(it.path); });
+    gridDirty = true;
+    render();
+    updateSelBar();
+  }
+  function doRemoveSelected() {
+    items.forEach(function (it) { if (selSet.has(it.path)) excl.add(it.path); });
+    items = items.filter(function (it) { return !selSet.has(it.path); });
+    selSet = new Set();
+    gridDirty = true;
+    render();
+    save();
+    updateSelBar();
+    syncMenu();
+  }
+  function updateSelBar() {
+    var bar = $('selbar');
+    bar.hidden = !selMode;
+    $('selCnt').textContent = '已选 ' + selSet.size + ' 项';
+    $('selAll').hidden = selSet.size >= items.length;
+  }
+  $('selAll').onclick = selectAll;
+  $('selRm').onclick = function () {
+    if (!selSet.size) return;
+    showConfirm('移除所选 ' + selSet.size + ' 项？仅出册，不动磁盘文件', doRemoveSelected);
+  };
+  $('selDone').onclick = function () { exitSelMode(); };
+
+  desk.setDraggable($('bar'));   // bare 把手（v0.5.2 协议在 SDK 内）
+  desk.panel.setMenu(buildMenu());
+
+  // 双屏/多面板内容同步（2026-10-22 同实例 → §11 同相册）：宿主对全局键广播
+  // plugin.kv.sync（k 冠 g: 前缀，逐面板认领转发）。内容与本地一致（自家写入的回声）
+  // 直接跳过——天然防循环；不同则采用并重建（不回写：来源方已落库）。viewer 模式下
+  // 只换数据，退出时网格按新内容重建。实例键（albumId 等他面板的绑定）与本面板无关，忽略
+  desk.on('plugin.kv.sync', function (m) {
+    if (m.k.slice(0, 2) !== 'g:') return;
+    var gk = m.k.slice(2);
+    if (gk === 'albums') {
+      if (JSON.stringify(albums) === m.v) return;
+      try { albums = JSON.parse(m.v || '[]') || []; } catch (e) { return; }
+      onAlbumsChanged();
+      return;
+    }
+    var parts = gk.split(':');   // a:<id>:<key>
+    if (parts[0] !== 'a' || parts[1] !== albumId) return;
+    var key = parts[2];
+    if (key === 'items' || key === 'folders') {
+      var curArr = key === 'items' ? items : folders;
+      if (JSON.stringify(curArr) === m.v) return;
+      try { var parsed = JSON.parse(m.v || '[]'); } catch (e) { return; }
+      if (key === 'items') { items = parsed; items.forEach(function (it) { it.miss = 0; }); syncMenu(); }
+      else folders = parsed;
+      gridDirty = true;
+      if (document.body.classList.contains('mini')) { renderFilm(); return; }
+      if (mode === 'grid') render();
+      return;
+    }
+    if (key === 'view') {
+      if (!booted || m.v === lastView) return;
+      try { var pv = JSON.parse(m.v || '{}'); } catch (e) { return; }
+      var pi = parseInt(pv.i, 10);
+      if (!(pi >= 0 && pi < items.length) || pi === cur) return;
+      cur = pi;
+      lastView = m.v;
+      // 计时器叠加根治（真机 2026-10-24：放映中点‹翻页越来越快=旧计时器未清又排新的——
+      // 每次采用他面板 view 都会走 advance(0)，其排程覆盖 slideTimer 句柄、旧计时器成孤儿）。
+      // 采用前必清：本面板节拍让位于来源方，下一帧广播到达时重新起拍
+      if (mode !== 'grid') { stopSlide(); advance(0); }
+      return;
+    }
+    if (key === 'fx') {
+      if (m.v && fx !== m.v) { fx = m.v; applyFx(); if (booted) desk.panel.setMenu(buildMenu()); }
+      return;
+    }
+    if (key === 'excl') {
+      try { var ex2 = new Set(JSON.parse(m.v || '[]')); } catch (e) { return; }
+      if (ex2.size === excl.size && Array.from(ex2).every(function (p) { return excl.has(p); })) return;
+      excl = ex2;
+      refreshFolders();   // 排除集变了：重放快照收敛（被排除项即刻出册）
+    }
+  });
+
+  // ---------- 折叠迷你胶片（collapseStyle:content；宿主缩 iframe 到 collapsedW×H） ----------
+  // canvas 传送带：fetch(缩略)→createImageBitmap→绘制，帧槽滚动回收。不用 <img>：
+  // 实机折叠 iframe 里超出视口的 img 不取回（台架正常、真机黑帧，两轮实锤）。
+  var filmRaf = 0, filmHover = false, filmBmps = [], filmSlots = [], filmNext = 0, filmOff = 0, filmLast = 0;
+  var FILM_PITCH = 51, FILM_W = 48;
+
+  function filmLoad(url) {
+    return fetch(url, { cache: 'force-cache' })
+      .then(function (r) { return r.ok ? r.blob() : Promise.reject(r.status); })
+      .then(function (b) { return createImageBitmap(b); })
+      .catch(function () { return null; });
+  }
+
+  // canvas 背板尺寸跟随元素实宽（ResizeObserver）：远端屏的 panel.state 早于
+  // layoutPanel 缩框到达（applyPanels 同步转发），一次性测量会量到展开态宽度 →
+  // 随后 iframe 缩窄、画面被横向压扁（真机"副屏胶片宽度被压缩"）。每帧绘制读实宽。
+  var filmRO = null;
+  function filmSizeCanvas(cv) {
+    var r = $('filmStrip').getBoundingClientRect();
+    var dpr = window.devicePixelRatio || 1;
+    var w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+    return dpr;
+  }
+
+  function renderFilm() {
+    cancelAnimationFrame(filmRaf);
+    var strip = $('filmStrip'), cv = $('filmCv');
+    var dpr = filmSizeCanvas(cv);
+    if (filmRO) filmRO.disconnect();
+    filmRO = new ResizeObserver(function () { filmSizeCanvas(cv); });
+    filmRO.observe(strip);
+    var ctx = cv.getContext('2d');
+    var imgs = items.filter(function (it) { return !it.miss && it.kind === 'img'; });
+    $('film').title = (albumId ? albumName(albumId) + ' · ' : '') + items.length + ' 项（点击展开）';
+    var emptyTxt = !imgs.length;
+    var N = emptyTxt ? 0 : Math.min(24, imgs.length);
+    if (!emptyTxt) {
+      filmBmps = new Array(N).fill(null);
+      for (var j = 0; j < N; j++)
+        (function (idx) {
+          filmLoad(imgs[idx].url + '?th=320&v=' + (imgs[idx].mtime || 0))
+            .then(function (b) { filmBmps[idx] = b; });
+        })(j);
+      filmSlots = [];
+      for (var s = 0; s < 8; s++) filmSlots.push(s % N);
+      filmNext = 8;
+    }
+    filmOff = 0; filmLast = 0;
+    (function tick(t) {
+      filmRaf = requestAnimationFrame(tick);
+      if (!filmLast) { filmLast = t; return; }
+      var dt = Math.min(64, t - filmLast); filmLast = t;
+      var W = cv.clientWidth || 1, H = cv.clientHeight || 1;   // 每帧实宽（背板由 RO 同步）
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      if (emptyTxt) {
+        ctx.fillStyle = '#5b6675';
+        ctx.font = '11px "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(items.length ? '（暂无图片）' : '空相册', W / 2, H / 2);
+        return;
+      }
+      if (!filmHover) {
+        filmOff -= dt * 0.04;   // ~40px/s
+        if (filmOff <= -FILM_PITCH) {
+          filmOff += FILM_PITCH;
+          filmSlots.shift();
+          filmSlots.push(filmNext++ % N);
+        }
+      }
+      for (var k = 0; k < filmSlots.length; k++) {
+        var x = filmOff + 1 + k * FILM_PITCH;
+        if (x > W || x + FILM_W < 0) continue;
+        var bmp = filmBmps[filmSlots[k]];
+        if (bmp && bmp.width) {
+          // 居中裁切成帧格比例（等价 object-fit:cover）
+          var tr = FILM_W / H, sr = bmp.width / bmp.height;
+          var sw, sh, sx, sy;
+          if (sr > tr) { sh = bmp.height; sw = sh * tr; sx = (bmp.width - sw) / 2; sy = 0; }
+          else { sw = bmp.width; sh = sw / tr; sx = 0; sy = (bmp.height - sh) / 2; }
+          ctx.drawImage(bmp, sx, sy, sw, sh, x, 0, FILM_W, H);
+        } else {
+          ctx.fillStyle = '#0a0d13';
+          ctx.fillRect(x, 0, FILM_W, H);
+        }
+      }
+    })(0);
+  }
+  desk.on('panel.state', function (m) {
+    document.body.classList.toggle('mini', !!m.collapsed);
+    if (m.collapsed) renderFilm();
+    else { cancelAnimationFrame(filmRaf); if (filmRO) { filmRO.disconnect(); filmRO = null; } }
+  });
+  // 工作区清单刷新（10s 节流）：boot 拉一次 + 指针进入面板时补拉——右键前必先悬停，
+  // 新建的工作区不用重启面板就能出现在「发送到工作区」里（boot 一次拉取会陈旧）
+  var spacesT = 0;
+  function refreshSpaces(force) {
+    var now = Date.now();
+    if (!force && now - spacesT < 10000) return;
+    spacesT = now;
+    desk.spaces().then(function (s) {
+      s = s || [];
+      if (JSON.stringify(s) === JSON.stringify(SPACES)) return;
+      SPACES = s;
+      desk.panel.setMenu(buildMenu());
+      if (!$('albumPop').hidden) renderAlbumPop();
+    }).catch(function () { });
+  }
+  $('app').addEventListener('pointerenter', function () { refreshSpaces(); });
+  $('film').addEventListener('pointerenter', function () { refreshSpaces(); });
+
+  var filmEl = $('film');
+  filmEl.addEventListener('pointerenter', function () { filmHover = true; });
+  filmEl.addEventListener('pointerleave', function () { filmHover = false; });
+  // 拖动后的 click 吞掉：必须用 screenX/Y 判位移——clientX/Y 随面板移动（拖动时指针
+  // 贴着胶片同一点，client 坐标几乎不变，阈值永远不触发，真机"拖完还展开"实锤）。
+  // screen 系是稳定外部系（拖动协议 v0.5.2 同款教训）。
+  var fDown = null;
+  filmEl.addEventListener('pointerdown', function (e) { fDown = [e.screenX, e.screenY]; });
+  filmEl.addEventListener('click', function (e) {
+    if (fDown && (Math.abs(e.screenX - fDown[0]) > 4 || Math.abs(e.screenY - fDown[1]) > 4)) return;
+    desk.panel.setCollapsed(false);
+  });
+  desk.setDraggable(filmEl);   // 整条=拖动把手（4px 阈值不影响点击展开）
+
+  // 轮播/大图控件显隐：挂在 #viewer 元素上（scribble 真机实证的元素级 enter/leave——
+  // 跨文档 relatedTarget 在本 Chromium 被中和，document 级 leave 不可靠）。指针离开面板
+  // 淡出 ‹›/✕/读数（沉浸），移入淡显；网格顶栏常驻
+  var vShow = function () { document.body.classList.remove('vhide'); };
+  var vHide = function () { document.body.classList.add('vhide'); };
+  var viewerEl = $('viewer');
+  viewerEl.addEventListener('pointerenter', vShow);
+  viewerEl.addEventListener('pointermove', vShow);
+  viewerEl.addEventListener('pointerleave', vHide);
+
+  // ---------- boot（相册化） ----------
+  // 时序：实例 kv albumId 应答 → 已绑定：gkv 读相册四键（items/folders/view/fx）；
+  // 未绑定：读旧实例 items/folders（§11 迁移源）→ 有内容=迁移（相册 id=面板 id，scope/
+  // vhost/缩略 URL 全稳定零映射）；无内容 → gkv albums → 有库=未绑定空态（弹层选），
+  // 空库=自动新建（老用户开箱即用）。
+  var oldItems = null, oldFolders = null, albumIdGot = false, ensured = false, pendMigrate = false;
+  function finishBoot() {
+    booted = true;
+    items.forEach(function (it) { it.miss = 0; });   // 上次会话的 miss 不粘：重启后重试加载
+    // 有链接文件夹时先 refresh 再渲染：host 在 desk.media.list 处理里同步注册媒体
+    // 拦截（filter），应答回来后 img 请求才有供给——先渲染会抢跑全 miss
+    // （真机实锤：虚拟域后置不生效 + filter 注册时序，2026-10-21）
+    if (folders.length) refreshFolders();
+    else render();
+    syncMenu();   // 启动时 setMenu 推的是 items=[] 空态快照：加载完内容即重推
+  }
+  function ensureAlbum() {
+    if (ensured || albumId) return;
+    ensured = true;
+    // 注册表一律先读后写：迁移必须与已有注册表合入（曾直接 push 进未加载的本地空表
+    // 再整体覆盖 saveAlbums——多面板并发迁移/已有相册时注册表互相踩掉，真机首轮
+    // "迁移没跑成"即此因的放大版）；无旧数据路径同样走 albums 应答决定建/选
+    pendMigrate = (oldItems && oldItems.length) || (oldFolders && oldFolders.length) ? true : false;
+    desk.storage.global.get('albums');
+  }
+  function doMigrate() {
+    // 相册 id=面板 id：scope 表 owner 值即面板 id，语义平移零映射
+    var id = desk.instance;
+    albums = albums.filter(function (a) { return a.id !== id; });   // 幂等：并发迁移/重复触发不叠行
+    albums.push({ id: id, name: uniqueName('相册') });
+    items = oldItems || [];
+    folders = oldFolders || [];
+    desk.storage.set('albumId', id);
+    albumId = id;
+    gotItems = gotFolders = true;
+    desk.storage.global.set(gkey('items'), JSON.stringify(items));
+    desk.storage.global.set(gkey('folders'), JSON.stringify(folders));
+    saveAlbums();
+    onAlbumsChanged();
+    finishBoot();
+  }
+  // 实例 kv 应答：albumId（绑定指针）与旧 items/folders（迁移源，仅未绑定时收集）
+  desk.on('plugin.kv', function (m) {
+    if (m.k === 'albumId') {
+      albumIdGot = true;
+      if (!booted) {
+        if (m.v) {           // 已绑定（含宿主 toscreen/tospace 预写的新面板）：读相册内容
+          ensured = true;
+          albumId = m.v;
+          onAlbumsChanged();
+          desk.storage.global.get(gkey('items'));
+          desk.storage.global.get(gkey('folders'));
+          desk.storage.global.get(gkey('excl'));
+          desk.storage.global.get(gkey('view'));
+          desk.storage.global.get(gkey('fx'));
+          desk.storage.global.get('albums');   // 注册表（切换器/菜单用）
+        } else if (oldItems !== null && oldFolders !== null) ensureAlbum();
+      }
+      return;
+    }
+    if (booted || albumId) return;   // 已 boot / 已绑定：旧键不作数（迁移源只在未决+未绑定时收集）
+    if (m.k === 'items') { try { oldItems = JSON.parse(m.v || '[]'); } catch (e) { oldItems = []; } }
+    if (m.k === 'folders') { try { oldFolders = JSON.parse(m.v || '[]'); } catch (e) { oldFolders = []; } }
+    if (oldItems !== null && oldFolders !== null && albumIdGot) ensureAlbum();
+  });
+  // 全局命名空间应答（get 的回执；sync 走 plugin.kv.sync）
+  desk.on('plugin.gkv', function (m) {
+    if (m.k === 'albums') {
+      try { albums = JSON.parse(m.v || '[]') || []; } catch (e) { albums = []; }
+      if (!booted && pendMigrate) { pendMigrate = false; doMigrate(); return; }
+      if (!booted && ensured && !albumId && !albums.length) {
+        newAlbum(true);   // 空库 + 无旧数据：自动建第一个相册（绑定即 boot 路径）
+      } else if (!booted && ensured && !albumId) {
+        onAlbumsChanged();   // 有库未绑定：空态 + 弹层让用户选
+        openAlbumPop();
+      } else onAlbumsChanged();
+      return;
+    }
+    if (!albumId) return;
+    var parts = m.k.split(':');
+    if (parts[0] !== 'a' || parts[1] !== albumId) return;
+    var key = parts[2];
+    if (key === 'items' && !booted) {
+      try { items = JSON.parse(m.v || '[]'); } catch (e) { items = []; }
+      gotItems = true;
+      if (gotItems && gotFolders) finishBoot();
+      return;
+    }
+    if (key === 'folders' && !booted) {
+      try { folders = JSON.parse(m.v || '[]'); } catch (e) { folders = []; }
+      gotFolders = true;
+      if (gotItems && gotFolders) finishBoot();
+      return;
+    }
+    if (key === 'excl') {
+      try { excl = new Set(JSON.parse(m.v || '[]')); } catch (e) { excl = new Set(); }
+      return;
+    }
+    if (key === 'view') {   // 恢复上次浏览位置（不恢复 mode——重启总是网格）
+      try { var pv = JSON.parse(m.v || '{}'); var pi = parseInt(pv.i, 10); if (pi >= 0) cur = pi; } catch (e) { }
+      lastView = m.v || '';
+      return;
+    }
+    if (key === 'fx' && m.v) { fx = m.v; applyFx(); if (booted) desk.panel.setMenu(buildMenu()); }
+  });
+  desk.storage.get('albumId');   // 绑定指针先行
+  desk.storage.get('items');     // 旧实例键（迁移源；已绑定时被忽略）
+  desk.storage.get('folders');
+  refreshSpaces(true);   // 工作区清单（发送到工作区子菜单数据源；悬停会补拉防陈旧）
+  applyFx();
+  render();
+})();
+</script>
+</body>
+</html>

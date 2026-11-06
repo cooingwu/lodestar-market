@@ -1,0 +1,24 @@
+{
+  "id": "gallery",
+  "name": "相册",
+  "version": "0.2.0",
+  "author": "InfiniteDesk",
+  "description": "官方相册插件：选择本地文件夹/图片或直接拖入，在桌面上浏览图片与视频（引用原路径，不复制）",
+  "permissions": [
+    "media"
+  ],
+  "panelStyle": "bare",
+  "defaultW": 460,
+  "defaultH": 340,
+  "collapseStyle": "content",
+  "collapsedW": 300,
+  "collapsedH": 84,
+  "acceptDrop": [
+    "image/*",
+    "video/*"
+  ],
+  "mount": "lazy",
+  "tags": [
+    "工具"
+  ]
+}

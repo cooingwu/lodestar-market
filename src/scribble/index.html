@@ -1,0 +1,1131 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<!-- 设计稿 03 // PLUGIN WINDOWS：工具条 44px、直角、墨色 hairline 分隔；
+     画笔激活=墨色实心反白，撤销无历史=25% 透明 + not-allowed；右下 SKETCH n·zoom /// TOOL 读数（点击=FIT 适配内容）。
+     bare 白纸形态：无宿主标题栏（manifest panelStyle:bare），拖动=工具栏把手（desk.setDraggable），
+     关闭/折叠走面板右键菜单。布局=白纸(#paper)与工具条分离：工具条悬浮在纸外下方（gap 6px，
+     不遮画布），悬浮/编辑取色/拖动中才浮现（隐藏时占位保留，白纸尺寸恒定）。
+     调色盘：当前色按钮展开浮动卡片——可拖动/缩放、宿主屏幕吸管（desk.eyedropper）、
+     HEX 常驻框 + R/G/B/A 分量格（常驻 readonly，focus 编辑）、透明度棋盘条、最近使用
+     （desk.storage 'colorPref' 持久化；拖拽实时预览、松手入账）。 -->
+<style>
+  :root { --bar-h: 44px; --ink: #050505; --paper: #F4F4F0; --hazard: #E61919; --muted: rgba(5,5,5,.45); --bar-bg: #EAE8E3; }
+  /* 夜空主题（画布广播/启动读取）：深空工具栏 + 品牌夜航色板变量 */
+  body.night { --ink: #E8EDF7; --paper: #131A2A; --hazard: #FF6B66; --muted: rgba(232,238,251,.45); --bar-bg: rgba(19,26,42,.95); }
+  /* bare 形态：无宿主标题栏/背景/边框——插件自给纯白画纸 + 淡墨描边（防白底融入浅色壁纸）；
+     拖动=工具栏把手（desk.setDraggable），关闭/折叠走面板右键菜单 */
+  /* bare 布局：容器透明（透出桌面画布），白纸(#paper)与工具条(#bar)分离——工具条悬浮在
+     纸外下方（gap 6px），不遮画布内容；隐藏时占位保留（白纸尺寸恒定不跳动） */
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  #wrap { display: flex; flex-direction: column; height: 100%; box-sizing: border-box; }
+  /* 纸高度由 JS 定死（baseH）：显隐只改面板高度（desk.panel.setHeight），纸恒定不跳、笔画不拉伸。
+     边框=三边（上/左/右，伪元素不占布局）：下边框由工具栏自身充当（紧贴纸底、以其背景为边缘），
+     与工具栏同帧显隐；拖动调尺寸时（.barsizing，ResizeObserver 打标）同样显示 */
+  #paper { position: relative; flex: 0 0 auto; background: #fff; }
+  #paper::before {
+    content: ''; position: absolute; inset: 0; z-index: 3; pointer-events: none; display: none;
+    border: 3px solid var(--bar-bg); border-bottom: none;   /* 边框与底栏同色（用户要求统一） */
+  }
+  #wrap.barshow #paper::before, #wrap.barsizing #paper::before { display: block; }
+  /* 工具栏：紧贴纸底（无间距、无顶线——它本身就是画板的下边框），真隐藏（display:none）——
+     面板高度随之收缩，底部区域完全还给桌面 */
+  #bar {
+    flex: 0 0 auto;
+    display: none; align-items: center; gap: 4px; height: var(--bar-h); padding: 0 8px;
+    background: var(--bar-bg); user-select: none;
+    box-sizing: border-box; overflow-x: auto; overflow-y: hidden;
+  }
+  #wrap.barshow #bar { display: flex; }
+  /* 缩略图导航（minimap）：内容全貌+视口红框（点击/拖动=定位视口、双击=FIT）。随工具栏显隐 */
+  #kmap {
+    position: absolute; right: 10px; bottom: 10px; z-index: 4; display: none;
+    background: var(--bar-bg); border: 1px solid var(--ink); padding: 2px;
+    user-select: none; touch-action: none;
+  }
+  #wrap.barshow #kmap { display: block; }
+  #kmcv { display: block; width: 104px; height: 78px; cursor: var(--pcx, crosshair); }
+  /* 默认粗滚动条（~17px）会吃掉一半工具栏高度把按钮裁掉，且观感突兀——改细改淡 */
+  #bar::-webkit-scrollbar { height: 4px; }
+  #bar::-webkit-scrollbar-track { background: transparent; }
+  #bar::-webkit-scrollbar-thumb { background: var(--muted); }
+  #bar > * { flex: 0 0 auto; }   /* 面板变窄时工具/色块不收缩变形（真机：色块被挤成椭圆） */
+  .tool { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+    cursor: var(--pch, pointer); border: 0; background: transparent; color: var(--ink); }
+  .tool svg { width: 16px; height: 16px; }
+  .tool:hover { background: var(--ink); color: var(--paper); }
+  .tool.on { background: var(--ink); color: var(--paper); }
+  .sw { width: 18px; height: 18px; cursor: var(--pch, pointer); box-sizing: border-box;
+    border: 2px solid transparent; outline-offset: 0; }
+  .sw.on { border-color: var(--hazard); }
+  /* 颜色按钮×2（Word 式分裂按钮）：主区=功能图标、底部=当前色条；点击开对应目标的调色盘 */
+  .curbtn { width: 32px; height: 32px; display: flex; flex-direction: column; cursor: var(--pch, pointer);
+    border: 0; background: transparent; padding: 2px 4px 3px; box-sizing: border-box; }
+  .curbtn:hover { background: var(--ink); color: var(--paper); }
+  .curbtn.on { outline: 2px solid var(--hazard); outline-offset: -2px; }
+  .curbtn .ic { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--ink); }
+  .curbtn:hover .ic { color: var(--paper); }
+  .curbtn .ic svg { width: 14px; height: 14px; }
+  .curbtn .strip { height: 5px; box-shadow: inset 0 0 0 1px rgba(127,127,127,.55); }
+  .sep { width: 1px; height: 20px; background: var(--muted); margin: 0 4px; opacity: .55; }
+  .act { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center;
+    cursor: var(--pch, pointer); border: 0; background: transparent; color: var(--ink); }
+  .act svg { width: 16px; height: 16px; }
+  .act:hover { background: var(--ink); color: var(--paper); }
+  .act.disabled { opacity: .25; cursor: not-allowed; }
+  .act.disabled:hover { background: transparent; color: var(--ink); }
+  /* 笔画粗细：− ● ＋（圆点=粗细+当前画笔色双预览，直径随值 1~20 映射 3~14px；悬停看数值） */
+  .pw { display: flex; align-items: center; flex: 0 0 auto; }
+  .pw-b { width: 20px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; background: transparent; color: var(--ink); cursor: var(--pch, pointer); padding: 0;
+    font: 13px Consolas, monospace; line-height: 1; }
+  .pw-b:hover { background: var(--ink); color: var(--paper); }
+  .pw-mid { width: 22px; height: 26px; display: inline-flex; align-items: center; justify-content: center; }
+  #pwDot { border-radius: 50%; box-shadow: 0 0 0 1px rgba(127,127,127,.45); }
+  /* —— 调色盘浮层卡片：贴面板左上、固定基准尺寸（208×~220），可拖动移动（标题栏）、
+     可右下角拖动缩放（transform scale 0.75~2）；高度不随面板伸缩，特矮面板滚动兜底 —— */
+  [hidden] { display: none !important; }   /* 作者 display 规则会压过 UA 的 [hidden]，须显式压制（否则弹层关不掉） */
+  #cpop {
+    position: absolute; left: 0; top: 0; z-index: 10;
+    width: 208px; max-width: 100%; padding: 8px; box-sizing: border-box;
+    display: flex; flex-direction: column; transform-origin: 0 0;
+    background: var(--paper); border: 1px solid var(--ink);
+    max-height: 100%; overflow-y: auto; overscroll-behavior: contain;
+  }
+  #cpop::-webkit-scrollbar { width: 4px; }
+  #cpop::-webkit-scrollbar-thumb { background: var(--muted); }
+  .pk-head { display: flex; align-items: center; justify-content: space-between; height: 18px; margin-bottom: 4px;
+    flex: 0 0 auto; cursor: var(--pcg, grab); touch-action: none; }
+  .pk-ibs { display: inline-flex; gap: 2px; }
+  .pk-ib { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center;
+    border: 0; background: transparent; color: var(--muted); cursor: var(--pch, pointer); padding: 0; }
+  .pk-ib svg { width: 12px; height: 12px; }
+  .pk-ib:hover { background: var(--ink); color: var(--paper); }
+  .pk-ib:disabled { opacity: .25; cursor: not-allowed; }
+  .pk-ib:disabled:hover { background: transparent; color: var(--muted); }
+  /* 编辑目标切换（画笔/背景板）：复用 pk-ib 尺寸，选中=墨底反白 */
+  .pk-tab { height: 18px; padding: 0 6px; font: 9px Consolas, monospace; letter-spacing: .1em; color: var(--muted); }
+  .pk-tab.on { background: var(--ink); color: var(--paper); }
+  #cpsv { position: relative; flex: none; height: 78px; border: 1px solid var(--ink); cursor: var(--pcx, crosshair); touch-action: none; }
+  #cpsv::before { content: ''; position: absolute; inset: 0; background: linear-gradient(to right, #fff, rgba(255,255,255,0)); }
+  #cpsv::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, #000, rgba(0,0,0,0)); }
+  #cphue { position: relative; flex: none; height: 12px; margin-top: 6px; border: 1px solid var(--ink); cursor: var(--pcx, crosshair); touch-action: none;
+    background: linear-gradient(to right, #f00, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00); }
+  /* 透明度条：底=棋盘格（透出下方），上层 JS 铺颜色渐变 */
+  #cpal { position: relative; flex: none; height: 12px; margin-top: 6px; border: 1px solid var(--ink); cursor: var(--pcx, crosshair); touch-action: none;
+    background-color: #fff;
+    background-image: linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%),
+                      linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%);
+    background-size: 8px 8px; background-position: 0 0, 4px 4px; }
+  #cpal .albg { position: absolute; inset: 0; }
+  .pk-cur { position: absolute; z-index: 1; width: 8px; height: 8px; box-sizing: border-box;
+    border: 2px solid #fff; outline: 1px solid rgba(0,0,0,.75);
+    transform: translate(-50%, -50%); pointer-events: none; }
+  #cphue .pk-cur, #cpal .pk-cur { width: 4px; height: 14px; }
+  .pk-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex: 0 0 auto; }
+  .pk-lab { font: 9px Consolas, monospace; letter-spacing: .18em; color: var(--muted); text-transform: uppercase; }
+  /* 常驻值输入框（readonly=值显示，点击聚焦进编辑态）。不做成"点击才出现的 input"：
+     点击插件内容会异步触发宿主焦点交接（raisePanel→FocusController），刚弹出的输入框
+     会被这次交接 blur 掉整个消失（真机 2026-10-17"立马变回去输入不了"）；常驻形态下
+     交接最多退回显示态，再点一下即可编辑 */
+  .pk-in { min-width: 0; font: 12px Consolas, monospace; color: var(--ink); font-variant-numeric: tabular-nums;
+    background: transparent; border: 0; border-bottom: 1px dotted var(--muted);
+    padding: 1px 0; outline: none; }
+  .pk-in[readonly] { cursor: var(--pch, pointer); }
+  .pk-in[readonly]:hover { border-bottom-color: var(--ink); }
+  .pk-in:focus { border-bottom: 1px solid var(--ink); cursor: var(--pct, text); }
+  .pk-field { display: flex; align-items: center; gap: 6px; margin-top: 6px; flex: 0 0 auto; }
+  .pk-field .pk-in { flex: 1; }
+  .pk-ch { display: flex; gap: 6px; margin-top: 6px; flex: 0 0 auto; }
+  .pk-cell { flex: 1; min-width: 0; display: flex; align-items: center; gap: 3px; }
+  .pk-cell i { font: 9px Consolas, monospace; font-style: normal; color: var(--muted); }
+  .pk-cell .pk-in { flex: 1; }
+  #cprec { display: flex; flex-wrap: wrap; gap: 4px; }
+  /* 右下角缩放把手 */
+  .pk-rs { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none;
+    border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); }
+  .pk-rs:hover { border-right-color: var(--ink); border-bottom-color: var(--ink); }
+  /* 自定义 chip：兜底灰描边防近底色隐形，右下角折角示意“可展开取色器” */
+  .sw.chip { position: relative; box-shadow: inset 0 0 0 1px rgba(127,127,127,.55); }
+  .sw.chip::after { content: ''; position: absolute; right: 0; bottom: 0;
+    border-style: solid; border-width: 0 0 7px 7px; border-color: transparent transparent var(--ink) transparent; }
+  #cv { display: block; width: 100%; height: 100%; cursor: var(--pcx, crosshair); touch-action: none; }
+  #wrap { position: relative; height: 100%; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="paper">
+    <canvas id="cv"></canvas>
+    <div id="kmap" title="缩略图：点击/拖动定位视口 · 双击适配全部（红框=当前视口范围）"><canvas id="kmcv"></canvas></div>
+  </div>
+  <div id="bar">
+    <button type="button" class="tool on" data-tool="pen" title="画笔" aria-label="BRUSH">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.06 11.9l8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08"/><path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z"/></svg>
+    </button>
+    <button type="button" class="tool" data-tool="hl" title="荧光笔" aria-label="MARKER">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+    </button>
+    <button type="button" class="tool" data-tool="eraser" title="橡皮" aria-label="ERASER">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20H7L3 16a1 1 0 0 1 0-1.4L13.6 4a1 1 0 0 1 1.4 0l5 5a1 1 0 0 1 0 1.4L11 19.4"/></svg>
+    </button>
+    <span class="sep"></span>
+    <button type="button" class="curbtn" id="curPen" title="画笔颜色" aria-label="PEN COLOR">
+      <span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></span>
+      <span class="strip" id="penStrip"></span>
+    </button>
+    <button type="button" class="curbtn" id="curBg" title="背景颜色" aria-label="PAPER COLOR">
+      <span class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" fill="currentColor"/></svg></span>
+      <span class="strip" id="bgStrip"></span>
+    </button>
+    <span class="pw" id="pwBox">
+      <button type="button" class="pw-b" id="pwMinus" aria-label="THINNER">−</button>
+      <span class="pw-mid" id="pwWrap" title="笔画粗细：3"><span id="pwDot"></span></span>
+      <button type="button" class="pw-b" id="pwPlus" aria-label="THICKER">＋</button>
+    </span>
+    <span class="sep"></span>
+    <button type="button" class="act" id="undo" title="撤销" aria-label="UNDO">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+    </button>
+    <button type="button" class="act" id="clear" title="清空" aria-label="CLEAR">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+    </button>
+    <button type="button" class="act" id="save" title="导出 PNG 到 图片\InfiniteDesk" aria-label="SAVE">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+    </button>
+  </div>
+  <!-- 调色盘浮层：标题栏=拖动把手，右下角=缩放把手 -->
+  <div id="cpop" hidden>
+    <div class="pk-head" id="pkhead">
+      <span class="pk-lab" id="pkTitle">PEN</span>
+      <span class="pk-ibs">
+        <button type="button" class="pk-ib" id="pkdrop" title="吸管：吸取屏幕任意颜色" aria-label="EYEDROPPER">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/></svg>
+        </button>
+        <button type="button" class="pk-ib" id="cpx" title="收起" aria-label="CLOSE">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </span>
+    </div>
+    <div id="cpsv"><span class="pk-cur" id="svcur"></span></div>
+    <div id="cphue"><span class="pk-cur" id="huecur"></span></div>
+    <div id="cpal"><div class="albg" id="albg"></div><span class="pk-cur" id="alcur"></span></div>
+    <div class="pk-field">
+      <span class="pk-lab">HEX</span>
+      <input id="inHex" class="pk-in" readonly spellcheck="false" autocomplete="off" aria-label="HEX">
+    </div>
+    <div class="pk-ch">
+      <label class="pk-cell"><i>R</i><input id="inR" class="pk-in" readonly inputmode="numeric" spellcheck="false" autocomplete="off" aria-label="R"></label>
+      <label class="pk-cell"><i>G</i><input id="inG" class="pk-in" readonly inputmode="numeric" spellcheck="false" autocomplete="off" aria-label="G"></label>
+      <label class="pk-cell"><i>B</i><input id="inB" class="pk-in" readonly inputmode="numeric" spellcheck="false" autocomplete="off" aria-label="B"></label>
+      <label class="pk-cell"><i>A</i><input id="inA" class="pk-in" readonly inputmode="numeric" spellcheck="false" autocomplete="off" aria-label="A"></label>
+    </div>
+    <div class="pk-row" id="cprecrow" hidden>
+      <span class="pk-lab">RECENT</span>
+      <span id="cprec"></span>
+    </div>
+    <span class="pk-rs" id="pkrs" title="拖动缩放"></span>
+  </div>
+</div>
+<script src="desk.js"></script>
+<script>
+  // InfiniteDesk Plugin SDK：desk.storage 持久化笔画
+  const cv = document.getElementById('cv');
+  const g = cv.getContext('2d');
+  const kmap = document.getElementById('kmap'), kmcv = document.getElementById('kmcv'), kmg = kmcv.getContext('2d');
+  const undoBtn = document.getElementById('undo');
+  const TOOL_NAME = { pen: 'BRUSH', hl: 'MARKER', eraser: 'ERASER' };
+  let tool = 'pen';
+  // 无限画布：内容=世界坐标（纸内像素，原点=初始纸左上，绝对锚定——面板缩放/显隐不拉伸内容），
+  // view=视口（平移+缩放）。strokes: [{t,c,a,w,p:[[wx,wy,pressure],...]}]，wx/wy=世界像素。
+  // 旧版数据是归一化 0-1（key='strokes'），载入时一次性迁移到世界坐标（key='strokes2'）。
+  let strokes = [];
+  let view = { x: 0, y: 0, s: 1 };
+  let penW = 3;   // 笔画粗细（世界像素 1~20；荧光笔按 4 倍基准宽，橡皮固定 14 不受影响）
+  let cur = null;
+  let saveTimer = 0;
+  // 当前色状态：HSV + 透明度。调色盘同一套 hsva 编辑两个目标——画笔(penHsva，初始印刷墨)
+  // 与背景板(bgHsva，初始纯白)；hue/sat/val/alpha=活跃编辑值（随 editTarget 切换载入/写回）
+  let hue = 0, sat = 0, val = 0.02, alpha = 1;
+  const penHsva = { h: 0, s: 0, v: 0.02, a: 1 };
+  const bgHsva = { h: 0, s: 0, v: 1, a: 1 };
+  let editTarget = 'pen';
+  let colorTouched = false;
+  let recents = [];          // 最近使用（hex8，最多 8）
+  let popX = 0, popY = 0, popK = 1;   // 调色盘卡片位置/缩放
+  let colorSaveTimer = 0;
+
+  // 位图超采样倍率：设备缩放 1.25/1.0 下细笔画边缘阶梯感明显（位图=物理像素 1:1 仍不够），
+  // 2× 栅格绘制 + 浏览器合成双线性降采样回 CSS 尺寸 = 边缘灰阶层次翻倍、阶梯步长减半
+  const SS = 2;
+  const bmpScale = () => (window.devicePixelRatio || 1) * SS;
+
+  function fit() {
+    cv.width = Math.round(cv.clientWidth * bmpScale());
+    cv.height = Math.round(cv.clientHeight * bmpScale());
+    redraw();
+  }
+  window.addEventListener('resize', fit);
+
+  /** 撤销可用态（缩放信息由缩略图视口框呈现） */
+  function updState() {
+    undoBtn.classList.toggle('disabled', strokes.length === 0);
+  }
+
+  function applyView(q) {   // 世界→屏幕变换装进 ctx（cv=超采样设备像素；世界→CSS=view，CSS→设备=bmpScale）
+    const k = bmpScale();
+    q.setTransform(view.s * k, 0, 0, view.s * k, -view.x * view.s * k, -view.y * view.s * k);
+  }
+  const toWorld = (sx, sy) => [sx / view.s + view.x, sy / view.s + view.y];   // 屏幕(CSS)→世界
+
+  /** 渲染侧居中平滑（存储保持原始采样）：二项式 [1,6,15,20,15,6,1]/64 窗口 ±3 压手颤（±2 档用户实测
+   *  仍不够圆顺）；<7 点短笔不平滑；笔尖末 3 点窗口收缩平滑不完整，收笔后 redraw 即以完整窗口重算 */
+  function smoothPts(p) {
+    const n = p.length;
+    if (n < 7) return p;
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      let sx = 0, sy = 0, sw = 0;
+      for (let k = -3; k <= 3; k++) {
+        const j = Math.min(n - 1, Math.max(0, i + k));
+        const w = [1, 6, 15, 20, 15, 6, 1][k + 3];
+        sx += p[j][0] * w; sy += p[j][1] * w; sw += w;
+      }
+      out[i] = [sx / sw, sy / sw, p[i][2]];
+    }
+    return out;
+  }
+
+  /** 不透明层逐段绘制（中点二次贝塞尔平滑 + 压感变宽）。半透明笔绝不能直接逐段画：相邻段圆头
+   *  连接处反复叠加 alpha，笔画呈等距深点（真机：荧光笔"一个点一个点的"）——见 drawStrokeAlpha 的离屏合成 */
+  function drawStrokeOpaque(s, p, q) {
+    p = smoothPts(p);
+    const pr = i => (p[i][2] ?? 0.5);   // 每点压力（无压感设备恒 0.5）
+    const baseW = s.t === 'hl' ? s.w * 4 : s.w;
+    q.lineCap = q.lineJoin = 'round';
+    q.strokeStyle = s.c;
+    q.globalAlpha = 1;
+    q.globalCompositeOperation = 'source-over';
+    if (p.length < 2) {
+      q.beginPath();
+      q.lineWidth = baseW;
+      q.arc(p[0][0], p[0][1], baseW / 2, 0, 7);
+      q.fillStyle = s.c; q.fill();
+      return;
+    }
+    if (p.length === 2) {   // 两点：无从平滑，直线（宽同旧式）
+      q.lineWidth = s.t === 'eraser' ? baseW : baseW * (0.55 + (pr(0) + pr(1)) / 2 * 0.9);
+      q.beginPath();
+      q.moveTo(p[0][0], p[0][1]);
+      q.lineTo(p[1][0], p[1][1]);
+      q.stroke();
+      return;
+    }
+    // 中点二次贝塞尔：曲线段 k 以原始点 p[k] 为控制点、端点取相邻点中点——相邻段在 mid 处
+    // 切向一致（C1 连续），折角被圆弧取代；采样稀疏（快速划动 ~60 点/秒）时不再是折线。
+    // 段宽 = 基宽 × (0.55 + 三点压力加权平均 × 0.9)；橡皮固定宽
+    const n = p.length;
+    const wAt = k => s.t === 'eraser' ? baseW
+      : baseW * (0.55 + (pr(k - 1) + 2 * pr(k) + pr(k + 1)) / 4 * 0.9);
+    for (let k = 1; k <= n - 2; k++) {
+      const sx = k === 1 ? p[0][0] : (p[k - 1][0] + p[k][0]) / 2;
+      const sy = k === 1 ? p[0][1] : (p[k - 1][1] + p[k][1]) / 2;
+      const ex = k === n - 2 ? p[n - 1][0] : (p[k][0] + p[k + 1][0]) / 2;
+      const ey = k === n - 2 ? p[n - 1][1] : (p[k][1] + p[k + 1][1]) / 2;
+      q.lineWidth = wAt(k);
+      q.beginPath();
+      q.moveTo(sx, sy);
+      q.quadraticCurveTo(p[k][0], p[k][1], ex, ey);
+      q.stroke();
+    }
+  }
+
+  let scratchCv = null, scratchCtx = null;
+  /** 一层半透明绘制：离屏层不透明画完整层（段间重叠不叠色）→ 按 alpha 一次性贴上 */
+  function drawStrokeAlpha(s, p, q, effAlpha) {
+    if (!q.canvas.width || !q.canvas.height) return;   // 面板折叠=画布 0 尺寸：drawImage 离屏层会抛 InvalidStateError，跳过渲染保住 kv 恢复链路
+    if (!scratchCv) { scratchCv = document.createElement('canvas'); scratchCtx = scratchCv.getContext('2d'); }
+    if (scratchCv.width !== q.canvas.width || scratchCv.height !== q.canvas.height) {
+      scratchCv.width = q.canvas.width; scratchCv.height = q.canvas.height;
+    }
+    const sq = scratchCtx;
+    sq.setTransform(1, 0, 0, 1, 0, 0);
+    sq.clearRect(0, 0, scratchCv.width, scratchCv.height);
+    sq.setTransform(q.getTransform());
+    drawStrokeOpaque(s, p, sq);
+    const op = q.globalCompositeOperation;
+    q.save();
+    q.setTransform(1, 0, 0, 1, 0, 0);
+    q.globalAlpha = effAlpha;
+    q.globalCompositeOperation = op;
+    q.drawImage(scratchCv, 0, 0);
+    q.restore();
+  }
+
+  function drawStroke(s, q = g) {   // 世界坐标绘制（调用方先装好 view 变换；导出=包围盒偏移；mini=缩放）
+    const parts = s.parts || [s.p];   // 兼容旧格式（p 单层数组）
+    const effAlpha = (s.t === 'hl' ? 0.35 : 1) * (s.a ?? 1);
+    for (const part of parts) {        // 分层渲染：层内离屏合成（无接缝点），层间正常叠加（来回刷加深）
+      if (effAlpha >= 1) drawStrokeOpaque(s, part, q);
+      else drawStrokeAlpha(s, part, q, effAlpha);
+    }
+  }
+
+  function redraw() {
+    const k = bmpScale();
+    applyView(g);
+    g.clearRect(view.x, view.y, cv.width / (view.s * k), cv.height / (view.s * k));   // 可视世界区清空（离屏内容保留在 strokes）
+    for (const s of strokes) drawStroke(s);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+    if (!cur) drawMini();   // 拖笔中跳过缩略图重绘（松笔后 end→redraw 补上）
+  }
+
+  /** 内容世界包围盒（无内容返回 null）；兼容新旧格式（p 单层 / parts 分层） */
+  function contentBBox() {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const s of strokes) for (const part of (s.parts || [s.p])) for (const [px, py] of part) {
+      if (px < x0) x0 = px; if (py < y0) y0 = py;
+      if (px > x1) x1 = px; if (py > y1) y1 = py;
+    }
+    return isFinite(x0) ? { x0, y0, x1, y1 } : null;
+  }
+  /** FIT：视图适配内容包围盒（留 8px 边距，居中；空内容回到 100% 原点） */
+  function fitView() {
+    const b = contentBBox();
+    if (!b) { view = { x: 0, y: 0, s: 1 }; }
+    else {
+      const bw = Math.max(16, b.x1 - b.x0 + 16), bh = Math.max(16, b.y1 - b.y0 + 16);
+      view.s = Math.max(0.1, Math.min(8, Math.min(cv.clientWidth / bw, cv.clientHeight / bh)));
+      view.x = b.x0 - 8 - (cv.clientWidth / view.s - bw) / 2;
+      view.y = b.y0 - 8 - (cv.clientHeight / view.s - bh) / 2;
+    }
+    redraw(); updState(); saveColorPref();
+  }
+  // —— 缩略图导航（minimap）：内容全貌+视口红框；点击/拖动=视口居中到该世界点；双击=FIT ——
+  function drawMini() {
+    const W = kmcv.width = 208, H = kmcv.height = 156;   // 2× 清晰度（CSS 104×78）
+    const vw = cv.clientWidth / view.s, vh = cv.clientHeight / view.s;
+    const b = contentBBox() || { x0: view.x, y0: view.y, x1: view.x + vw, y1: view.y + vh };
+    const mx = (b.x1 - b.x0) * 0.08 + 12, my = (b.y1 - b.y0) * 0.08 + 12;
+    const wx0 = b.x0 - mx, wy0 = b.y0 - my, wx1 = b.x1 + mx, wy1 = b.y1 + my;
+    const k = Math.min(W / (wx1 - wx0), H / (wy1 - wy0));
+    const ox = (W - (wx1 - wx0) * k) / 2, oy = (H - (wy1 - wy0) * k) / 2;
+    kmg.setTransform(1, 0, 0, 1, 0, 0);
+    kmg.clearRect(0, 0, W, H);
+    kmg.setTransform(k, 0, 0, k, ox - wx0 * k, oy - wy0 * k);
+    for (const s of strokes) drawStroke(s, kmg);
+    kmg.setTransform(1, 0, 0, 1, 0, 0);
+    kmg.globalAlpha = 1;
+    kmg.globalCompositeOperation = 'source-over';
+    const [vx0, vy0] = [ox + (view.x - wx0) * k, oy + (view.y - wy0) * k];
+    kmg.strokeStyle = '#E61919';
+    kmg.lineWidth = 2;
+    kmg.strokeRect(vx0, vy0, vw * k, vh * k);
+    kmap._m = { wx0, wy0, k, ox, oy };
+  }
+  function miniToView(e) {
+    const m = kmap._m;
+    if (!m) return;
+    const r = kmcv.getBoundingClientRect();
+    if (!r.width || !r.height) return;   // 隐藏态 rect=0（防御：除零会产生 NaN 毒化 view）
+    const px = (e.clientX - r.left) * (kmcv.width / r.width);
+    const py = (e.clientY - r.top) * (kmcv.height / r.height);
+    view.x = (px - m.ox) / m.k + m.wx0 - cv.clientWidth / view.s / 2;
+    view.y = (py - m.oy) / m.k + m.wy0 - cv.clientHeight / view.s / 2;
+    redraw(); updState(); saveColorPref();
+  }
+  let kmDrag = false;
+  kmap.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    kmDrag = true;
+    try { kmap.setPointerCapture(e.pointerId); } catch { }
+    e.preventDefault();
+    miniToView(e);
+  });
+  kmap.addEventListener('pointermove', e => { if (kmDrag) miniToView(e); });
+  const kmUp = () => kmDrag = false;
+  kmap.addEventListener('pointerup', kmUp);
+  kmap.addEventListener('pointercancel', kmUp);
+  kmap.addEventListener('dblclick', fitView);
+  // 面板四边/四角拖拽调大小走宿主边缘手柄（panel-h，8 方向，光标随方向变化）——
+  // 插件只需让纸高/宽实时跟随（ResizeObserver 统一校准，见下）并在拖动中亮边框(.barsizing)
+
+  // 滚轮：Ctrl=以鼠标为锚缩放（0.1~8 倍）；普通/Shift=平移视口（无限画布漫游）
+  cv.addEventListener('wheel', e => {
+    if (cur) return;   // 落笔中不动视图
+    e.preventDefault();
+    const mx = e.offsetX, my = e.offsetY;
+    if (e.ctrlKey) {
+      const ns = Math.max(0.1, Math.min(8, view.s * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      view.x = mx / view.s + view.x - mx / ns;   // 保持鼠标下的世界点不动
+      view.y = my / view.s + view.y - my / ns;
+      view.s = ns;
+    } else {
+      view.x += ((e.shiftKey ? e.deltaY : e.deltaX) || 0) / view.s;
+      view.y += (e.shiftKey ? 0 : e.deltaY) / view.s;
+    }
+    redraw(); updState(); saveColorPref();
+  }, { passive: false });
+
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => desk.storage.set('strokes2', JSON.stringify(strokes)), 600);
+  }
+
+  // 工具栏
+  for (const el of document.querySelectorAll('.tool'))
+    el.onclick = () => {
+      document.querySelectorAll('.tool').forEach(x => x.classList.remove('on'));
+      el.classList.add('on');
+      tool = el.dataset.tool;
+      updState();
+    };
+  // —— 调色盘：HSV 方块 + 色相条 + 透明度条 + HEX/RGBA 输入 + 屏幕吸管 + 最近使用 ——
+  const cpop = document.getElementById('cpop');
+  // 双颜色按钮（Word 式分裂按钮）：主区图标+底部当前色条；点谁开谁的调色盘
+  const curPenBtn = document.getElementById('curPen'), curBgBtn = document.getElementById('curBg');
+  const penStrip = document.getElementById('penStrip'), bgStrip = document.getElementById('bgStrip');
+  const pkTitle = document.getElementById('pkTitle');
+  curPenBtn.onclick = () => { setEdit('pen'); cpop.hidden ? openPicker() : closePicker(); };
+  curBgBtn.onclick = () => { setEdit('bg'); cpop.hidden ? openPicker() : closePicker(); };
+  const cpsv = document.getElementById('cpsv'), cphue = document.getElementById('cphue'), cpal = document.getElementById('cpal');
+  const svcur = document.getElementById('svcur'), huecur = document.getElementById('huecur'), alcur = document.getElementById('alcur');
+  const inHex = document.getElementById('inHex');
+  const inR = document.getElementById('inR'), inG = document.getElementById('inG');
+  const inB = document.getElementById('inB'), inA = document.getElementById('inA');
+  const cprec = document.getElementById('cprec'), cprecrow = document.getElementById('cprecrow');
+  const curBtns = [curPenBtn, curBgBtn];
+  const pkhead = document.getElementById('pkhead'), pkrs = document.getElementById('pkrs');
+  const dropBtn = document.getElementById('pkdrop');
+  const clamp01 = x => Math.max(0, Math.min(1, x));
+  const hsv2rgb = (h, s, v) => [5, 3, 1].map(n => {
+    const k = (n + h / 60) % 6;
+    return (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))) * 255;
+  });
+  function rgb2hsv(rr, gg, bb) {
+    const r = rr / 255, g = gg / 255, b = bb / 255;
+    const mx = Math.max(r, g, b), d = mx - Math.min(r, g, b);
+    let h = 0;
+    if (d) h = mx === r ? ((g - b) / d + (g < b ? 6 : 0)) * 60 : mx === g ? ((b - r) / d + 2) * 60 : ((r - g) / d + 4) * 60;
+    return [h, mx ? d / mx : 0, mx];
+  }
+  const hex2hsv = hex => rgb2hsv(parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16));
+  const hsvHex6 = o => '#' + hsv2rgb(o.h, o.s, o.v).map(x => Math.round(x).toString(16).padStart(2, '0')).join('');
+  const hsvHex8 = o => o.a < 1 ? hsvHex6(o) + Math.round(o.a * 255).toString(16).padStart(2, '0') : hsvHex6(o);
+  const hsvRgba = o => { const [r, g, b] = hsv2rgb(o.h, o.s, o.v).map(Math.round); return `rgba(${r},${g},${b},${+o.a.toFixed(3)})`; };
+  const hex6 = () => '#' + hsv2rgb(hue, sat, val).map(x => Math.round(x).toString(16).padStart(2, '0')).join('');
+  const hex8 = () => alpha < 1 ? hex6() + Math.round(alpha * 255).toString(16).padStart(2, '0') : hex6();
+  const rgbaCss = () => { const [r, g, b] = hsv2rgb(hue, sat, val).map(Math.round); return `rgba(${r},${g},${b},${+alpha.toFixed(3)})`; };
+  function hex8Css(h) {   // '#rrggbb[aa]' → css 背景（含 a 时转 rgba）
+    const t = h.slice(1);
+    if (t.length === 8) return `rgba(${parseInt(t.slice(0, 2), 16)},${parseInt(t.slice(2, 4), 16)},${parseInt(t.slice(4, 6), 16)},${(parseInt(t.slice(6, 8), 16) / 255).toFixed(3)})`;
+    return '#' + t;
+  }
+  /** 宽松解析：#rgb/#rgba/#rrggbb/#rrggbbaa / rgb(a)(…)（%,、/ 均可）/ "r,g,b[,a]" / "r g b a"；a 收 0-1 或 0-100% */
+  function parseColor(s) {
+    s = String(s || '').trim().toLowerCase();
+    let m = s.match(/^#?([0-9a-f]{3,8})$/);
+    if (m && [3, 4, 6, 8].includes(m[1].length)) {
+      let h = m[1];
+      if (h.length < 6) h = h.split('').map(c => c + c).join('');
+      return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16),
+               a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1 };
+    }
+    m = s.match(/^rgba?\(\s*([\d.]+%?)\s*[, ]\s*([\d.]+%?)\s*[, ]\s*([\d.]+%?)(?:\s*[,/]\s*([\d.%]+))?\s*\)$/);
+    if (m) {
+      const n = (x, max) => x.endsWith('%') ? parseFloat(x) / 100 * max : parseFloat(x);
+      const a = m[4] === undefined ? 1 : clamp01(m[4].endsWith('%') ? parseFloat(m[4]) / 100 : parseFloat(m[4]));
+      return { r: n(m[1], 255), g: n(m[2], 255), b: n(m[3], 255), a };
+    }
+    const parts = s.split(/[\s,;]+/).filter(Boolean);
+    if (parts.length === 3 || parts.length === 4) {
+      const nums = parts.map(Number);
+      if (nums.every(x => isFinite(x) && x >= 0 && x <= 255))
+        return { r: nums[0], g: nums[1], b: nums[2], a: parts.length === 4 ? clamp01(nums[3] <= 1 ? nums[3] : nums[3] / 100) : 1 };
+    }
+    return null;
+  }
+  function setFromRgba(c) { [hue, sat, val] = rgb2hsv(c.r, c.g, c.b); alpha = clamp01(c.a ?? 1); colorTouched = true; }
+  // —— 笔画粗细：− ● ＋（圆点=粗细+当前画笔色双预览）；点击步进、长按连发 ——
+  // 位置须在 hsvRgba 声明之后（段末有同步首次调用，放前面会 TDZ 崩掉整个脚本——
+  // 真机教训：白板无工具栏画不了=全脚本中断）
+  const pwDot = document.getElementById('pwDot'), pwWrap = document.getElementById('pwWrap');
+  function renderPenW() {
+    const d = Math.round(3 + (penW - 1) * 11 / 19);   // 值 1~20 → 直径 3~14px
+    pwDot.style.width = pwDot.style.height = d + 'px';
+    pwDot.style.background = hsvRgba(penHsva);
+    pwWrap.title = '笔画粗细：' + penW;
+  }
+  function penWStep(dir) {
+    penW = Math.max(1, Math.min(20, penW + dir));
+    renderPenW();
+    saveColorPref();
+  }
+  for (const [el, dir] of [[document.getElementById('pwMinus'), -1], [document.getElementById('pwPlus'), 1]]) {
+    el.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      penWStep(dir);
+      const t = setInterval(() => penWStep(dir), 120);
+      const stop = () => {
+        clearInterval(t);
+        el.removeEventListener('pointerup', stop);
+        el.removeEventListener('pointercancel', stop);
+        window.removeEventListener('blur', stop);
+      };
+      el.addEventListener('pointerup', stop);
+      el.addEventListener('pointercancel', stop);
+      window.addEventListener('blur', stop);
+    });
+  }
+  renderPenW();
+  function renderCurBtn() {   // 双按钮色条（各自目标色）+ 打开态高亮 + 粗细圆点颜色联动
+    penStrip.style.background = hsvRgba(penHsva);
+    bgStrip.style.background = hsvRgba(bgHsva);
+    curPenBtn.classList.toggle('on', !cpop.hidden && editTarget === 'pen');
+    curBgBtn.classList.toggle('on', !cpop.hidden && editTarget === 'bg');
+    pkTitle.textContent = editTarget === 'pen' ? 'PEN' : 'PAPER';
+    renderPenW();
+  }
+  function syncPicker() {
+    cpsv.style.backgroundColor = `hsl(${hue}, 100%, 50%)`;
+    svcur.style.left = (sat * 100).toFixed(2) + '%';
+    svcur.style.top = ((1 - val) * 100).toFixed(2) + '%';
+    huecur.style.left = (hue / 3.6).toFixed(2) + '%';
+    const [r, g, b] = hsv2rgb(hue, sat, val).map(Math.round);
+    albg.style.background = `linear-gradient(to right, rgba(${r},${g},${b},0), rgba(${r},${g},${b},1))`;
+    alcur.style.left = (alpha * 100).toFixed(2) + '%';
+    // 常驻值框：聚焦编辑中的不覆写，其余实时刷新（dataset.disp=ESC 还原用）
+    const disp = [
+      [inHex, hex8().slice(1).toUpperCase()],
+      [inR, r], [inG, g], [inB, b],
+      [inA, Math.round(alpha * 100) + '%'],
+    ];
+    for (const [el, v] of disp) {
+      el.dataset.disp = v;
+      if (document.activeElement !== el) el.value = v;
+    }
+  }
+  function applyLive() {   // 拖拽/输入/吸管后的实时应用：先写回槽（renderCurBtn 读槽——不写回则色条落后一步）
+    colorTouched = true;
+    saveActiveSlot();
+    if (editTarget === 'bg') paperEl.style.background = rgbaCss();   // 背景模式：实时刷背景板
+    renderCurBtn();
+    syncPicker();
+  }
+  function saveActiveSlot() {   // 活跃 hsva 写回当前编辑目标槽（切目标/落盘前必调）
+    const o = editTarget === 'pen' ? penHsva : bgHsva;
+    o.h = hue; o.s = sat; o.v = val; o.a = alpha;
+  }
+  function setEdit(t) {   // 调色盘编辑目标切换：画笔 ⇄ 背景板（双按钮直达，无页签）
+    if (t === editTarget) return;
+    saveActiveSlot();
+    editTarget = t;
+    const o = t === 'pen' ? penHsva : bgHsva;
+    hue = o.h; sat = o.s; val = o.v; alpha = o.a;
+    renderCurBtn();
+    syncPicker();
+  }
+  function saveColorPref(now) {
+    clearTimeout(colorSaveTimer);
+    saveActiveSlot();
+    const v = JSON.stringify({ custom: hsvHex8(penHsva), bg: hsvHex8(bgHsva), pw: penW, barH: baseH || undefined, view: { x: +view.x.toFixed(2), y: +view.y.toFixed(2), s: +view.s.toFixed(4) }, recents, ui: { x: popX, y: popY, k: popK } });
+    if (now) desk.storage.set('colorPref', v);
+    else colorSaveTimer = setTimeout(() => desk.storage.set('colorPref', v), 400);
+  }
+  function commitPick() {  // 手势结束/输入/吸管/最近使用点击：真正入账
+    applyLive();
+    const h = hex8();
+    recents = [h, ...recents.filter(c => c !== h)].slice(0, 8);
+    renderRecents();
+    saveColorPref();
+  }
+  function renderRecents() {
+    cprecrow.hidden = recents.length === 0;
+    cprec.innerHTML = '';
+    for (const c of recents) {
+      const s = document.createElement('span');
+      s.className = 'sw'; s.title = c.toUpperCase(); s.style.background = hex8Css(c);
+      s.onclick = () => { setFromRgba(parseColor(c)); commitPick(); };
+      cprec.appendChild(s);
+    }
+  }
+  function applyPop() {
+    cpop.style.left = popX + 'px';
+    cpop.style.top = popY + 'px';
+    cpop.style.transform = popK === 1 ? '' : `scale(${popK.toFixed(3)})`;
+  }
+  function openPicker() { syncPicker(); cpop.hidden = false; renderCurBtn(); }
+  function closePicker() {
+    if (cpop.hidden) return;
+    cpop.hidden = true;
+    renderCurBtn();
+    if (colorTouched) saveColorPref(true);   // 关闭即落盘（之后可能立刻关面板，等不到防抖窗口）
+  }
+  document.getElementById('cpx').onclick = closePicker;
+  // 点卡片外收起（卡片可拖离角落，点画布/工具栏即关；两颗颜色按钮不在此列——各自 onclick 管开关）
+  document.addEventListener('pointerdown', e => {
+    if (cpop.hidden) return;
+    if (cpop.contains(e.target) || curBtns.some(b => b.contains(e.target))) return;
+    closePicker();
+  }, true);
+  window.addEventListener('keydown', e => { if (e.key === 'Escape') closePicker(); });
+  function bindDrag(el, fn, done) {
+    el.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try { el.setPointerCapture(e.pointerId); } catch { /* 合成事件无活动指针时捕获失败，不影响元素级派发 */ }
+      const mv = ev => fn(ev);
+      const up = () => { el.removeEventListener('pointermove', mv); done(); };
+      el.addEventListener('pointermove', mv);
+      el.addEventListener('pointerup', up, { once: true });
+      el.addEventListener('pointercancel', up, { once: true });
+      fn(e);
+    });
+  }
+  bindDrag(cpsv, e => {
+    const r = cpsv.getBoundingClientRect();
+    sat = clamp01((e.clientX - r.left) / r.width);
+    val = clamp01(1 - (e.clientY - r.top) / r.height);
+    applyLive();
+  }, commitPick);
+  bindDrag(cphue, e => {
+    const r = cphue.getBoundingClientRect();
+    hue = clamp01((e.clientX - r.left) / r.width) * 360;
+    applyLive();
+  }, commitPick);
+  bindDrag(cpal, e => {   // 透明度条（棋盘底上铺颜色渐变）
+    const r = cpal.getBoundingClientRect();
+    alpha = clamp01((e.clientX - r.left) / r.width);
+    applyLive();
+  }, commitPick);
+  // —— 工具栏显隐（真隐藏）：纸内悬浮/编辑取色/拖动中显示；隐藏=display:none + 面板高度收缩 ——
+  // 高度机制：baseH=纸区高（隐藏态面板高）。显示=面板 baseH+46，隐藏=baseH；纸高度恒定。
+  // 重启自校准：面板高度已随每次 setHeight 落库，init 取 wrap-46 即恢复 baseH（无阶梯）。
+  // 悬浮触发范围=白纸+工具条自身（纸外不唤出）；鼠标从纸移到工具条上（要点按钮）不算离开
+  const wrapEl = document.getElementById('wrap');
+  const barEl = document.getElementById('bar');
+  const paperEl = document.getElementById('paper');
+  const BAR_AREA = 44;            // 工具栏区（44 条，与纸零间距）
+  let inPaper = false, inBar = false;
+  let baseH = 0, barShown = null, heightSelf = 0;
+  let barInitTimer = 0;   // kv(colorPref.barH) 未到时 800ms 兜底初始化
+  let inCpop = false;
+  const shown = () => inPaper || inBar || inCpop || wrapEl.classList.contains('barfocus') || wrapEl.classList.contains('barhold');
+  // 显示立即；隐藏/收缩延迟去抖——鼠标离开面板去抓边缘拖拽柄时（必然先出 iframe），
+  // 立即收缩会让面板底边上移、手柄脱靶（真机"底部拖不动"的真相）。抓到手柄拖动期间
+  // 面板高度持续变化（lastResizeAt 刷新），收缩自动推迟到拖完（真机 2026-10-18）
+  let barHideTimer = 0, lastResizeAt = 0;
+  const syncBar = () => {
+    if (shown()) {
+      clearTimeout(barHideTimer);
+      if (barShown !== true) {
+        barShown = true;
+        wrapEl.classList.add('barshow');
+        if (baseH) {
+          heightSelf = Date.now();   // 标记自家 setHeight，ResizeObserver 校准跳过
+          desk.panel.setHeight(baseH + BAR_AREA);
+          saveColorPref();           // barH 随显隐即存（强杀退出不走 pagehide，重启靠它防阶梯）
+        }
+      }
+      return;
+    }
+    clearTimeout(barHideTimer);
+    const tryHide = () => {
+      if (shown()) return;                                   // 中途回来了
+      if (Date.now() - lastResizeAt < 400) {                 // 面板正在被拖（高度持续变）：推迟
+        barHideTimer = setTimeout(tryHide, 200);
+        return;
+      }
+      // 冻结窗口内（离开面板可能去抓手柄）：工具栏视觉与结构高度都保持——
+      // 收缩会让底边上移、手柄脱靶；期间工具栏亮着也表明面板仍活跃
+      if (Date.now() < edgeFreezeUntil) {
+        barHideTimer = setTimeout(tryHide, 300);
+        return;
+      }
+      if (barShown !== false) {
+        barShown = false;
+        wrapEl.classList.remove('barshow');
+        // 边框与工具栏同帧消失：清掉 barsizing 的 500ms 去抖孤儿（否则边框多亮一会）
+        clearTimeout(sizingTimer);
+        wrapEl.classList.remove('barsizing');
+      }
+      if (baseH && wrapEl.clientHeight > baseH + 2) {
+        heightSelf = Date.now();
+        desk.panel.setHeight(baseH);
+        saveColorPref();
+      }
+    };
+    barHideTimer = setTimeout(tryHide, 400);
+  };
+  function initBarHeight(hint) {
+    if (baseH) return;
+    if (!(hint >= 120)) {
+      if (wrapEl.clientHeight < 100) return;   // 折叠态（极矮）不初始化，等展开
+      hint = Math.max(120, wrapEl.clientHeight - BAR_AREA);
+    }
+    baseH = hint;
+    paperEl.style.height = baseH + 'px';
+    syncBar();                                   // 初始隐藏态
+  }
+  // 离开面板 → 高度冻结 2.5s 再收缩：鼠标离开 iframe 的出界点必然在面板边缘（宿主拖拽柄
+  // 沿面板四周），无法在出界瞬间区分"去抓手柄"还是"去画布"——统一冻结 3s，出手按住
+  // 拖动（拖动中面板尺寸持续变化会自动续期）；超时无交互才收缩（桌面让位恢复）。
+  // 跨文档 relatedTarget 在本 Chromium 不可达（pointerleave/out 均被中和，真机 v25 实测）
+  let edgeFreezeUntil = 0;
+  paperEl.addEventListener('pointerenter', () => { inPaper = true; syncBar(); });
+  paperEl.addEventListener('pointerleave', e => {
+    inPaper = false;
+    const rt = e.relatedTarget;
+    if (!rt || !wrapEl.contains(rt)) edgeFreezeUntil = Date.now() + 3000;
+    syncBar();
+    // 修复：调色盘卡片 DOM 挂在纸外（视觉盖在纸上）——鼠标从纸移上卡片会触发本事件，
+    // 若只看 inBar 会误判"离开面板"把调色盘关掉。看 relatedTarget：移向工具栏/卡片不算离开
+    if (rt && (barEl.contains(rt) || cpop.contains(rt))) return;
+    if (!inBar && !inCpop && !wrapEl.classList.contains('barfocus')) closePicker();
+  });
+  barEl.addEventListener('pointerenter', () => { inBar = true; syncBar(); });
+  barEl.addEventListener('pointerleave', e => {
+    inBar = false;
+    const rt = e.relatedTarget;
+    if (!rt || !wrapEl.contains(rt)) edgeFreezeUntil = Date.now() + 3000;
+    syncBar();
+    if (rt && (paperEl.contains(rt) || cpop.contains(rt))) return;
+    if (!inPaper && !inCpop && !wrapEl.classList.contains('barfocus')) closePicker();
+  });
+  // 调色盘卡片自身：鼠标在卡上=面板活跃（工具栏保持显示）；离开卡片且不在纸/工具栏 → 收起
+  cpop.addEventListener('pointerenter', () => { inCpop = true; syncBar(); });
+  cpop.addEventListener('pointerleave', e => {
+    inCpop = false;
+    if (!e.relatedTarget || !wrapEl.contains(e.relatedTarget)) edgeFreezeUntil = Date.now() + 3000;
+    syncBar();
+    if (e.relatedTarget && (paperEl.contains(e.relatedTarget) || barEl.contains(e.relatedTarget) || cpop.contains(e.relatedTarget))) return;
+    if (!inPaper && !inBar && !wrapEl.classList.contains('barfocus')) closePicker();
+  });
+  // 拖动面板期间保持显示（setDraggable 捕获后鼠标可移出 iframe 继续拖）。
+  // up 挂 window：只挂 barEl 时"边框处按下→画布上松手"（未成拖动）后 class 残留，
+  // 工具栏从此不再自动隐藏——与 desk.setDraggable 同源的监听器泄漏形态
+  barEl.addEventListener('pointerdown', () => {
+    wrapEl.classList.add('barhold');
+    syncBar();
+    const off = () => {
+      wrapEl.classList.remove('barhold');
+      syncBar();
+      window.removeEventListener('pointerup', off);
+      window.removeEventListener('pointercancel', off);
+    };
+    window.addEventListener('pointerup', off);
+    window.addEventListener('pointercancel', off);
+  });
+  // 用户手动拉面板（宿主缩放柄）：显示态下按新高度校准 baseH（纸高跟随，自家的 setHeight 跳过）
+  let sizingTimer = 0;
+  // 上次 wrap 高度（0=离屏挂起中）：宿主 offscreen 是整树 display:none——挂起时 wrap 高度归 0、
+  // 回视口恢复又从 0→N，两趟都是 ResizeObserver 合法回调。曾把这两趟当"用户拖手柄"处理：
+  // 挂起时 baseH 被污染成 120、恢复瞬间亮 500ms 边框（真机"拖动进入屏幕视口时边框短暂出现"）。
+  // 恢复首帧只做 baseH 静默校准，不亮边框不续期——只有此后的 N→M 才是用户在拖。
+  let prevWrapH = 0;
+  const calibBaseH = () => {
+    const W = wrapEl.clientHeight;
+    const nb = Math.max(120, Math.abs(W - (baseH + BAR_AREA)) < Math.abs(W - baseH) ? W - BAR_AREA : W);
+    if (Math.abs(nb - baseH) > 2) {
+      baseH = nb;
+      paperEl.style.height = baseH + 'px';
+    }
+  };
+  new ResizeObserver(() => {
+    const W = wrapEl.clientHeight;
+    if (W === 0) { prevWrapH = 0; return; }   // 离屏挂起（display:none）：不动作（曾污染 baseH=120）
+    if (!baseH) { initBarHeight(); prevWrapH = W; return; }
+    const recover = prevWrapH === 0;
+    prevWrapH = W;
+    if (recover) { calibBaseH(); updState(); return; }   // 恢复首帧：静默校准（离屏期间跨屏调过尺寸），不亮边框
+    // 自家 setHeight 的回声须在打拖动标之前跳过——否则隐藏收缩的瞬间又把边框标记
+    // 加回来亮 500ms（真机"边框比工具栏晚消失一会"的根因）
+    if (Date.now() - heightSelf < 800) return;
+    // 外部尺寸变化中（用户拖宿主手柄调大小）：短暂亮边框，静止 500ms 后按工具栏规则隐
+    lastResizeAt = Date.now();   // 拖拽调整中：推迟工具栏隐藏收缩（见 syncBar.tryHide）
+    wrapEl.classList.add('barsizing');
+    clearTimeout(sizingTimer);
+    sizingTimer = setTimeout(() => wrapEl.classList.remove('barsizing'), 500);
+    edgeFreezeUntil = Math.max(edgeFreezeUntil, Date.now() + 3000);   // 外部拖动中：冻结窗口持续续期
+    // 外部尺寸变化（用户拖手柄等）：baseH 必须跟随。结构状态按"邻近"判定而非 shown()
+    // （视觉隐藏但结构未收缩时 wrap=baseH+44，按 shown() 猜会把 baseH 抬高 44 → 阶梯）
+    calibBaseH();
+    updState();
+  }).observe(wrapEl);
+
+  // —— 值输入：常驻 readonly 框，focus 进编辑态（去 readonly+全选），blur 应用并回显示态 ——
+  // Enter=应用并退出；ESC=还原。宿主焦点交接引发的 blur 只会退回显示态，框本身不消失
+  function applyHex() {
+    const c = parseColor(inHex.value);
+    if (!c) return;
+    const before = hex8();
+    setFromRgba(c);
+    if (hex8() !== before) commitPick(); else { renderCurBtn(); syncPicker(); }
+  }
+  function applyPart(key, raw) {   // key: 'r'|'g'|'b'|'a'——单分量应用，其余保持
+    const s = String(raw).trim();
+    let n = parseFloat(s.replace('%', ''));
+    if (!isFinite(n)) return;
+    if (key === 'a') {
+      const a2 = clamp01(s.includes('%') || n > 1 ? n / 100 : n);
+      if (Math.abs(a2 - alpha) > 0.001) { alpha = a2; commitPick(); }
+      return;
+    }
+    n = Math.max(0, Math.min(255, Math.round(n)));
+    const cur = hsv2rgb(hue, sat, val).map(Math.round);
+    const idx = { r: 0, g: 1, b: 2 }[key];
+    if (cur[idx] === n) return;
+    const next = cur.slice(); next[idx] = n;
+    [hue, sat, val] = rgb2hsv(next[0], next[1], next[2]);   // 只动 RGB，alpha 不变
+    commitPick();
+  }
+  function bindValue(el, onApply) {
+    el.addEventListener('focus', () => { wrapEl.classList.add('barfocus'); syncBar(); el.removeAttribute('readonly'); el.select(); });
+    el.addEventListener('blur', () => {
+      wrapEl.classList.remove('barfocus');
+      onApply(el.value);
+      el.readOnly = true;
+      syncPicker();
+      syncBar();
+      if (!wrapEl.classList.contains('barshow')) closePicker();   // 编辑完工具栏已收（鼠标在外）→ 连调色盘一起收
+    });
+    el.addEventListener('keydown', e => {
+      if (e.key === 'Enter') el.blur();
+      else if (e.key === 'Escape') { e.stopPropagation(); el.value = el.dataset.disp || ''; el.blur(); }   // 先还原再 blur（blur 的 apply 变 no-op）；不冒泡关卡片
+    });
+  }
+  bindValue(inHex, applyHex);
+  bindValue(inR, v => applyPart('r', v));
+  bindValue(inG, v => applyPart('g', v));
+  bindValue(inB, v => applyPart('b', v));
+  bindValue(inA, v => applyPart('a', v));
+  // 屏幕吸管：宿主全局取色窗体（desk.eyedropper，多屏通吃）。浏览器 EyeDropper 在
+  // 桌面层 WebView2 里 open() 必 AbortError（overlay 弹不出，2026-10-17 实测），弃用
+  dropBtn.onclick = () => {
+    desk.eyedropper().then(
+      hex => { setFromRgba(parseColor(hex)); commitPick(); },
+      () => { /* 取消/超时：不动当前色 */ }
+    );
+  };
+  // 卡片拖动（标题栏=把手；点按钮不触发）
+  pkhead.addEventListener('pointerdown', e => {
+    if (e.target.closest('button')) return;
+    e.preventDefault();
+    try { pkhead.setPointerCapture(e.pointerId); } catch { }
+    const sx = e.clientX - popX, sy = e.clientY - popY;
+    const mv = ev => {
+      popX = Math.max(0, Math.min(cv.clientWidth - 48, ev.clientX - sx));   // 至少留 48px 在面板内
+      popY = Math.max(0, Math.min(cv.clientHeight - 24, ev.clientY - sy));
+      applyPop();
+    };
+    const up = () => { pkhead.removeEventListener('pointermove', mv); if (colorTouched) saveColorPref(); };
+    pkhead.addEventListener('pointermove', mv);
+    pkhead.addEventListener('pointerup', up, { once: true });
+    pkhead.addEventListener('pointercancel', up, { once: true });
+  });
+  // 右下角拖动缩放（沿把手离卡片原点的距离比例，0.75~2 倍；transform-origin=左上）
+  pkrs.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    try { pkrs.setPointerCapture(e.pointerId); } catch { }
+    const or = cpop.getBoundingClientRect();
+    const start = Math.max(24, Math.hypot(e.clientX - or.left, e.clientY - or.top));
+    const k0 = popK;
+    const mv = ev => {
+      popK = Math.max(0.75, Math.min(2, k0 * Math.hypot(ev.clientX - or.left, ev.clientY - or.top) / start));
+      applyPop();
+    };
+    const up = () => { pkrs.removeEventListener('pointermove', mv); if (colorTouched) saveColorPref(); };
+    pkrs.addEventListener('pointermove', mv);
+    pkrs.addEventListener('pointerup', up, { once: true });
+    pkrs.addEventListener('pointercancel', up, { once: true });
+  });
+  // 主题跟随：画布在 iframe load 与主题切换时广播 message {t:'theme'}（同源，无需 SDK 权限）。
+  // 默认笔色不随主题（白纸形态下统一印刷墨）
+  const DEFAULT_COL = { night: '#050505', press: '#050505' };
+  const applyTheme = tv => {
+    const t2 = tv === 'press' ? 'press' : 'night';
+    document.body.classList.toggle('night', t2 === 'night');
+    if (!colorTouched) { [hue, sat, val] = hex2hsv(DEFAULT_COL[t2]); alpha = 1; saveActiveSlot(); renderCurBtn(); }
+  };
+  applyTheme('night');   // 先按默认夜空渲染（避免深面板上纸色工具栏闪现），随后广播校正
+  window.addEventListener('message', m => { if (m.data && m.data.t === 'theme') applyTheme(m.data.theme); });
+  // 撤销/清空/导出：工具栏按钮与面板右键菜单（desk.panel.setMenu）共用同一组动作——
+  // 右键菜单是标题栏之外的第二入口，bare（无标题栏）形态下也可用
+  const doUndo = () => { strokes.pop(); redraw(); save(); updState(); liveOp('undo'); };
+  const doClear = () => { strokes = []; redraw(); save(); updState(); liveOp('clear'); };
+  const doSave = () => {
+    // 白底合成为 PNG 导出。导出全部内容的世界包围盒（离屏内容也导出）；空内容导当前可视区
+    const b = contentBBox();
+    const dpr = window.devicePixelRatio || 1;
+    let ox, oy, w, h;
+    if (b) { ox = b.x0 - 8; oy = b.y0 - 8; w = Math.ceil(b.x1 - b.x0 + 16); h = Math.ceil(b.y1 - b.y0 + 16); }
+    else { ox = view.x; oy = view.y; w = cv.clientWidth; h = cv.clientHeight; }
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h;
+    const og = out.getContext('2d');
+    og.fillStyle = '#fff';
+    og.fillRect(0, 0, w, h);
+    og.setTransform(1, 0, 0, 1, -ox, -oy);
+    for (const s of strokes) drawStroke(s, og);
+    desk.saveImage('scribble-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.png', out.toDataURL('image/png'));
+  };
+  document.getElementById('undo').onclick = doUndo;
+  document.getElementById('clear').onclick = doClear;
+  document.getElementById('save').onclick = doSave;
+  // 面板右键菜单自定义项（SDK v0.4）：显示在系统通用项（折叠/固定/关闭）之前；
+  // 点击经画布回执 desk.menu.run，action 在本插件内执行
+  desk.panel.setMenu([
+    { label: '撤销一笔', accel: 'Undo', action: doUndo },
+    { label: '清空画布', danger: true, action: doClear },
+    { sep: true },
+    { label: '导出 PNG', action: doSave },
+  ]);
+
+  // 绘制（pointer events；坐标=世界）。只认左键：右键要弹面板菜单，中键要滚轮粘贴。
+  // 单层笔画（用户定案：折返分层在快速画时笔迹易断，单层更可控）——同一笔不叠色（离屏合成
+  // 防段接缝深点），来回刷不加深（要加深抬笔再刷一笔即可）；parts 旧数据仍兼容渲染
+  let smoothPr = 0.5;   // 压力 EMA 状态（落笔重置）：压感原始值逐点抖动会让段宽突跳，平滑后粗细渐变
+  cv.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    cv.setPointerCapture(e.pointerId);
+    const [wx, wy] = toWorld(e.offsetX, e.offsetY);
+    smoothPr = e.pressure || 0.5;
+    cur = { t: tool, c: hsvHex6(penHsva), a: +penHsva.a.toFixed(3), w: tool === 'eraser' ? 14 : penW, p: [[wx, wy, smoothPr]] };   // 落笔恒取画笔槽；坐标=世界
+    drawStroke(cur);
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!cur || !(e.buttons & 1)) return;   // 只跟左键拖动（位掩码 1=左键；防右键/中键 move 串进当前笔画）
+    const r = cv.getBoundingClientRect();   // coalesced 事件的 offsetX 部分版本回传主事件值，统一 clientX-rect 换算
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+    const pts = evs.length ? evs : [e];    // 高频原始采样（触笔/触摸板被帧合并前的点；鼠标=仅主事件）
+    let added = false;
+    for (const ev of pts) {
+      const [wx, wy] = toWorld(ev.clientX - r.left, ev.clientY - r.top);
+      const lp = cur.p[cur.p.length - 1];
+      const dx = wx - lp[0], dy = wy - lp[1];
+      if (dx * dx + dy * dy < 0.09) continue;   // <0.3 世界像素的重复点丢弃（防接缝堆点/存储膨胀）
+      smoothPr = smoothPr + ((ev.pressure || 0.5) - smoothPr) * 0.35;
+      cur.p.push([wx, wy, smoothPr]);
+      added = true;
+    }
+    if (added) { redraw(); drawStroke(cur); }
+  });
+  const end = e => {
+    if (!cur || (e && e.button !== 0)) return;   // 右键抬起不截断正在画的左键笔画
+    strokes.push(cur);
+    if (desk.live) desk.live.send('add', cur);   // 双屏直播：一笔一帧增量（结构性操作走 liveOp）
+    cur = null;
+    redraw();
+    save();
+    updState();
+  };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', () => end(0));
+
+  // 载入持久化笔画（strokes2=世界坐标）+ 旧版迁移（归一化×当前纸尺寸）+ 取色偏好。
+  // strokesReady=快照就绪标记（就绪契约：未就绪快照返回 undefined，SDK 跳过发送）：
+  // strokes2 有数据即就绪；为空须等旧 key strokes 回执（迁移可能补出数据，空态广播会清空对屏）
+  let strokesReady = false, sawStrokesKey = false;
+  desk.storage.get('strokes2');
+  desk.storage.get('strokes');
+  desk.storage.get('colorPref');
+  desk.on('plugin.kv', m => {
+    if (m.k === 'strokes2') {
+      strokesReady = sawStrokesKey || !!m.v;
+      if (m.v) {
+        try { strokes = JSON.parse(m.v); redraw(); updState(); } catch { /* 损坏数据忽略 */ }
+      }
+    }
+    if (m.k === 'strokes') {   // 旧版归一化数据：一次性迁移到世界坐标（若无新数据）
+      sawStrokesKey = true; strokesReady = true;
+      if (m.v) {
+        try {
+          if (!strokes.length) {
+            const old = JSON.parse(m.v);
+            strokes = old.map(s => ({ ...s, p: s.p.map(([nx, ny, pr]) => [nx * cv.clientWidth, ny * cv.clientHeight, pr]) }));
+            redraw(); updState(); save();
+          }
+          desk.storage.set('strokes', '');   // 清掉旧 key，防重复迁移
+        } catch { /* 损坏数据忽略 */ }
+      }
+    }
+    if (m.k === 'colorPref' && m.v) {
+      try {
+        const p = JSON.parse(m.v);
+        if (typeof p.custom === 'string' && /^#[0-9a-f]{3,8}$/i.test(p.custom)) {   // 恢复上次画笔色（含透明度）
+          setFromRgba(parseColor(p.custom));   // 初始 editTarget=pen：活跃即画笔
+          saveActiveSlot();
+        }
+        if (typeof p.bg === 'string' && /^#[0-9a-f]{3,8}$/i.test(p.bg)) {           // 恢复背景板色
+          const c = parseColor(p.bg);
+          if (c) {
+            [bgHsva.h, bgHsva.s, bgHsva.v] = rgb2hsv(c.r, c.g, c.b);
+            bgHsva.a = clamp01(c.a ?? 1);
+            paperEl.style.background = hsvRgba(bgHsva);
+          }
+        }
+        if (Array.isArray(p.recents)) recents = p.recents.filter(c => /^#[0-9a-f]{3,8}$/i.test(c)).slice(0, 8);
+        if (p.pw >= 1 && p.pw <= 20) { penW = Math.round(p.pw); renderPenW(); }   // 恢复笔画粗细
+        if (p.view && isFinite(p.view.s) && p.view.s > 0) {   // 恢复视口（缩放/平移）
+          view = { x: +p.view.x || 0, y: +p.view.y || 0, s: Math.max(0.1, Math.min(8, +p.view.s)) };
+          redraw(); updState();
+        }
+        // 纸区高：kv 的 barH 无条件覆盖（kv 回执可能晚于 800ms 兜底，兜底值=当前高-46 是错的）
+        if (p.barH >= 120) {
+          baseH = p.barH;
+          paperEl.style.height = baseH + 'px';
+          barShown = null;   // 强制走一次 syncBar（按当前显隐态 setHeight 校正面板）
+          syncBar();
+        } else {
+          clearTimeout(barInitTimer);
+          initBarHeight(0);
+        }
+        if (p.ui && isFinite(p.ui.x)) {   // 恢复卡片位置/缩放
+          popX = Math.max(0, Math.round(p.ui.x)); popY = Math.max(0, Math.round(p.ui.y));
+          popK = Math.max(0.75, Math.min(2, +p.ui.k || 1));
+          applyPop();
+        }
+        renderRecents();
+        renderCurBtn();
+      } catch { /* 损坏数据忽略 */ }
+    }
+  });
+
+  // ---------- 双屏内容直播（渲染级别=实时）：笔画增量 + 结构性操作 ----------
+  // 增量协议：add=追加一笔（笔画对象原样）；op=undo/clear（结构性变更）；op={sync:[...]}
+  // =整体替换（快照，回屏补齐用——接收端直接换数组，幂等）。接收端重放即可对齐——
+  // 宿主排除源屏转发，无回声双加；持久化仍走上面 save() 的 kv 去抖
+  const liveOp = op => { if (desk.live) desk.live.send('op', op); };
+  if (desk.live) {
+    desk.live.on('add', s => {
+      if (s && Array.isArray(s.p) && s.p.length >= 1) { strokes.push(s); redraw(); updState(); }   // ≥1：单点也是一笔（点一下）
+    });
+    desk.live.on('op', op => {
+      if (op === 'undo') { strokes.pop(); redraw(); updState(); }
+      else if (op === 'clear') { strokes = []; redraw(); updState(); }
+      else if (op && Array.isArray(op.sync)) { strokes = op.sync; redraw(); updState(); }   // 快照整体替换
+    });
+    // 快照（manifest liveSnapshot:true）：kv 未就绪前必须返回 undefined（就绪契约，SDK 跳过
+    // 发送）——空态快照按替换语义广播会清空对屏（notes 真机踩过，见 SDK.md）
+    desk.live.snapshot('op', () => strokesReady ? { sync: strokes } : undefined);
+  }
+  // 关面板即 iframe 卸载：冲刷防抖窗口内未写入的取色偏好
+  window.addEventListener('pagehide', () => { if (colorTouched) saveColorPref(true); });
+
+  fit();
+  updState();
+  barInitTimer = setTimeout(() => initBarHeight(0), 800);   // kv(barH) 先到则提前精确初始化
+  // bare 面板拖动把手=工具栏（按钮点击不受影响；关闭/折叠走面板右键菜单）
+  desk.setDraggable(document.getElementById('bar'));
+  // 位图校准的主通路：#cv 的 CSS 盒随纸高（baseH/kv/校准）变化，但这不触发 window resize
+  // ——fit() 只挂在 resize 上时，kv 到达把纸从初始 150px 撑到 baseH 的瞬间位图不跟，
+  // 内容被 CSS 拉伸数倍，直到下一次视口变化（悬浮工具栏 setHeight 等）才恢复
+  // （真机"初始化后被拉伸、过一会恢复"；存储面板高==baseH 时无人交互则一直拉伸）。
+  // ResizeObserver 在元素尺寸变化帧即回调（先于绘制，无可见拉伸帧）；fit 只改位图
+  // 属性不动 CSS 盒，不会自激循环。读数刷新一并保留。
+  new ResizeObserver(() => { fit(); updState(); }).observe(cv);
+</script>
+</body>
+</html>
