@@ -1,4 +1,4 @@
-/** InfiniteDesk Plugin SDK v0.10.2 类型定义 */
+/** Lodestar Plugin SDK v0.10.2 类型定义 */
 declare global {
   interface Window {
     desk: Desk;

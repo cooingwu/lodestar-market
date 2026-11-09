@@ -2,7 +2,7 @@
   "id": "themes",
   "name": "青瓷",
   "version": "0.2.0",
-  "author": "InfiniteDesk",
+  "author": "Lodestar",
   "description": "第三方主题注入示例（SDK）：manifest 声明 themes 数组即可向「设置-外观」注入新主题；纯主题包无需 index.html（不出现在「新建」菜单）",
   "themes": [
     {

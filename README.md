@@ -11,7 +11,7 @@
 
 ## 提交流程（第三方作者）
 
-1. 按 [SDK 文档](docs/SDK.md) 开发插件，本地 `%LOCALAPPDATA%\InfiniteDesk\plugins\` 实测。
+1. 按 [SDK 文档](docs/SDK.md) 开发插件，本地 `%LOCALAPPDATA%\Lodestar\plugins\` 实测。
 2. 提交（二选一）：
    - **Issue（推荐，门槛最低）**：用[提交模板](../../issues/new?choose=plugin-submission)开 Issue——
      填名称/权限用途/主页，把打好的 zip 拖进 Issue（或给 https 直链），勾选协议确认项。

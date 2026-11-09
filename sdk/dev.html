@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>InfiniteDesk 插件预览</title>
+<title>Lodestar 插件预览</title>
 <!--
-  浏览器版插件调试器（M2 切片 C）：不装 InfiniteDesk 也能预览插件面板。
+  浏览器版插件调试器（M2 切片 C）：不装 Lodestar 也能预览插件面板。
   用法一：把本文件复制进插件目录，任意静态服务器打开 /dev.html（如 npx serve .）
-  用法二：desk-plugin dev（@infinitedesk/cli）自动注入本页
+  用法二：desk-plugin dev（@coohub/cli）自动注入本页
   原理：本页实现 desk 协议的"迷你宿主"——desk.js 零改动，插件与真实宿主的
   行为漂移从根上避免。storage 落 localStorage（刷新/重启浏览器仍保留）、
   notify 用浏览器通知、savefile 转下载、fetch 直连（受浏览器 CORS 限制）、
@@ -183,9 +183,9 @@
   function notify(title, body) {
     try {
       if (typeof Notification === 'undefined') throw new Error('no Notification');
-      if (Notification.permission === 'granted') new Notification(title || 'InfiniteDesk', { body: body || '' });
+      if (Notification.permission === 'granted') new Notification(title || 'Lodestar', { body: body || '' });
       else if (Notification.permission !== 'denied')
-        Notification.requestPermission().then(function (p) { if (p === 'granted') new Notification(title || 'InfiniteDesk', { body: body || '' }); });
+        Notification.requestPermission().then(function (p) { if (p === 'granted') new Notification(title || 'Lodestar', { body: body || '' }); });
       else toast('通知（浏览器权限被拒）：' + (title || '') + ' ' + (body || ''));
     } catch (e) { toast('通知：' + (title || '') + ' ' + (body || '')); }
   }
@@ -197,7 +197,7 @@
       document.body.appendChild(a);
       a.click();
       a.remove();
-      toast('已触发下载：' + a.download + '（真实宿主保存到 图片\\InfiniteDesk）');
+      toast('已触发下载：' + a.download + '（真实宿主保存到 图片\\Lodestar）');
     } catch (e) { toast('下载失败：' + e.message); }
   }
 

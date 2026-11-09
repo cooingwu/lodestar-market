@@ -1,5 +1,5 @@
 /*!
- * InfiniteDesk Plugin SDK v0.10.2 — 运行时（双环境：宿主独立 WebView2 面板 / 页面内 iframe）
+ * Lodestar Plugin SDK v0.10.2 — 运行时（双环境：宿主独立 WebView2 面板 / 页面内 iframe）
  * v0.10.2：setMenu 菜单开着时推迟到关闭补推（换血不吞正显示菜单的点击回执）；
  *   点击回执 desk.menu.run 支持上一代回调表回退、id 跨 setMenu 不再归零——插件在
  *   状态变化后重推菜单（如相册把 disabled 随 items/miss 刷新）不再丢点击（真机
@@ -19,7 +19,7 @@
  *                                      //   离屏表面丢增量省资源，对屏回视/重挂时发 plugin.live.resync，
  *                                      //   这里调 fn() 生成全量按常规直播重发（接收端按"整体替换"实现）
  *   desk.notify(title, body)           // 托盘通知
- *   desk.saveImage(name, dataUrl)      // 导出图片到 图片\InfiniteDesk
+ *   desk.saveImage(name, dataUrl)      // 导出图片到 图片\Lodestar
  *   desk.media.pick({folder:true})     // 选择本地文件夹/文件 → 引用式媒体条目（含可渲染 url）
  *   desk.media.list(path)              // 刷新已授权文件夹快照
  *   desk.media.onDrop(cb)              // OS 拖入面板的文件（manifest acceptDrop）
@@ -596,7 +596,7 @@
         return ov;
       },
     },
-    /** 导出图片：保存到 图片\InfiniteDesk（dataUrl = canvas.toDataURL() 等；同名自动加序号） */
+    /** 导出图片：保存到 图片\Lodestar（dataUrl = canvas.toDataURL() 等；同名自动加序号） */
     saveImage: function (name, dataUrl) {
       var b64 = String(dataUrl).split(',')[1] || '';
       send({ t: 'plugin.savefile', name: name, data: b64 });

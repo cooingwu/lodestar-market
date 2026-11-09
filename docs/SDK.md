@@ -1,4 +1,4 @@
-# InfiniteDesk 插件开发指南（SDK v0）
+# Lodestar 插件开发指南（SDK v0）
 
 > 一名开发者仅凭本文档应能独立做出可用插件（M2 验收标准）。
 
@@ -12,7 +12,7 @@ my-plugin/
 └── index.html      # 插件 UI（必需）
 ```
 
-把目录放进 `%LOCALAPPDATA%\InfiniteDesk\plugins\` 即完成安装——**无需重启**，画布
+把目录放进 `%LOCALAPPDATA%\Lodestar\plugins\` 即完成安装——**无需重启**，画布
 空白处右键菜单立刻出现"新建<你的插件名>"。（开发期直接把目录放进去，改文件保存即热加载。）
 
 ## manifest.json
@@ -474,7 +474,7 @@ desk.live.snapshot('text', () => ready ? currentText : undefined);
    参数）；然后访问 `http://127.0.0.1:9223/json` / Chrome 的 `chrome://inspect`——
    画布页与各插件 iframe 都是可调试 target，console、断点、元素检查全可用（配额
    警告等 desk.js 输出在插件 iframe 的 console 里）。
-4. 宿主日志：`%LOCALAPPDATA%\InfiniteDesk\logs\`（面板生命周期、权限拦截、配额
+4. 宿主日志：`%LOCALAPPDATA%\Lodestar\logs\`（面板生命周期、权限拦截、配额
    拒绝均有留痕）。
 
 ## 分发
@@ -486,7 +486,7 @@ desk.live.snapshot('text', () => ready ? currentText : undefined);
   走「下载 → SHA-256 校验 → 安全解压 → 热加载」管线。提交方式与《插件开发者协议》
   见仓库 [README.md](../README.md)。
 - **手动安装**：zip 包（市场不可达时的兜底）——设置 → 插件 →「导入 zip 包…」，
-  或解压后把文件夹放进 `%LOCALAPPDATA%\InfiniteDesk\plugins\`。zip 规范与市场
+  或解压后把文件夹放进 `%LOCALAPPDATA%\Lodestar\plugins\`。zip 规范与市场
   一致：顶层为插件 id 同名文件夹、目录平铺、manifest.json 必需。
 
 manifest 建议**总是写 `"permissions": []`**（哪怕为空）：声明过 permissions 的插件
@@ -494,9 +494,9 @@ manifest 建议**总是写 `"permissions": []`**（哪怕为空）：声明过 p
 
 ## 官方示例（源码即文档）
 
-- `src/Host/InfiniteDesk/plugins/notes/` — 便签：最小读写示例（随应用安装目录分发，可对照）
-- `src/Host/InfiniteDesk/plugins/scribble/` — 涂鸦：canvas 绘制 + 归一化坐标 + 工具栏
-- `src/Host/InfiniteDesk/plugins/gallery/` — 相册：desk.media（选择/枚举/拖入）+ 网格/大图/放映
+- `src/Host/Lodestar/plugins/notes/` — 便签：最小读写示例（随应用安装目录分发，可对照）
+- `src/Host/Lodestar/plugins/scribble/` — 涂鸦：canvas 绘制 + 归一化坐标 + 工具栏
+- `src/Host/Lodestar/plugins/gallery/` — 相册：desk.media（选择/枚举/拖入）+ 网格/大图/放映
 - [src/clock/](../src/clock/) — 时钟（市场首发示例）：零权限 bare 面板 + content 折叠自绘 +
   desk.setDraggable 把手；上架打包见 `tools/market-pack.py`
 - `sdk/template/` — 脚手架模板（复制即用）
@@ -505,5 +505,5 @@ manifest 建议**总是写 `"permissions": []`**（哪怕为空）：声明过 p
 
 - ✅ `desk.notify(title, body)`、`desk.on('viewport')`、存储配额（5MB）、离屏挂起 —— 已交付
 - ✅ `desk.media.pick/list/onDrop` + manifest `acceptDrop`（引用式本地媒体，v0.7）—— 已交付
-- 独立插件调试器（免装 InfiniteDesk 本体的浏览器预览 harness）
+- 独立插件调试器（免装 Lodestar 本体的浏览器预览 harness）
 - npm 包（类型 + `npm create` 脚手架 + `desk-plugin` CLI）

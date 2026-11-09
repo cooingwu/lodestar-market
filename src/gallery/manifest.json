@@ -2,7 +2,7 @@
   "id": "gallery",
   "name": "相册",
   "version": "0.2.0",
-  "author": "InfiniteDesk",
+  "author": "Lodestar",
   "description": "官方相册插件：选择本地文件夹/图片或直接拖入，在桌面上浏览图片与视频（引用原路径，不复制）",
   "permissions": [
     "media"
