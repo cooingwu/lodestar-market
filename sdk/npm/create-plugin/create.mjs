@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// npm create @coohub/plugin <目录> 的入口（复用 @coohub/cli 的 create）
-import { cmdCreate } from '../cli/lib.mjs';
+// npm create @coohub/plugin <目录> 的入口（复用 @coohub/cli 的 create；导入走包依赖，发布源以 lodestar-sdk 仓为准）
+import { cmdCreate } from '@coohub/cli/lib.mjs';
 
 const target = process.argv[2];
 if (!target) {
