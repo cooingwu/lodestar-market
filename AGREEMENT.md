@@ -1,6 +1,6 @@
 # 插件开发者协议（Plugin Developer Agreement）
 
-**北辰 Lodestar 插件市场 · 版本 v1.1 · 生效日期 2026-12-01 · 发布者 CooHub**
+**北辰 Lodestar 插件市场 · 版本 v1.0 · 生效日期 2026-11-04 · 发布者 CooHub**
 
 向本市场提交插件（包括通过 Issue 提交、或以任何方式请求上架），即表示你已阅读、理解并同意本协议。若你不同意，请勿提交。
 
@@ -38,7 +38,7 @@
 
 # Plugin Developer Agreement (English)
 
-**Lodestar Plugin Market · v1.1 · Effective 2026-12-01 · Publisher CooHub**
+**Lodestar Plugin Market · v1.0 · Effective 2026-11-04 · Publisher CooHub**
 
 By submitting a plugin to this market you agree to this agreement. If you do not agree, do not submit.
 
