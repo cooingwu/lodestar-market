@@ -14,7 +14,7 @@
 2. **无害**：插件不含恶意代码、后门、混淆到不可审核的代码；不未经用户明确操作收集、上传个人信息；不破坏、降级或绕过本应用或操作系统的安全机制。
 3. **权限如实**：`manifest.json` 的 `permissions` 如实声明；声明的每项权限在插件内有真实用途；不以任何方式调用未声明的能力。
 4. **合规**：插件内容与行为不违反你所在司法辖区及中华人民共和国法律。
-5. **定价与交易由你负责**：市场只做索引、审核与分发，不处理支付，也不是你与用户之间任何交易的一方。你的插件免费还是收费、以何种方式收费，由你自行决定；由此产生的收款、售后、退款、开票、纳税等事宜及全部责任由你承担，与发布者无关。应用与市场内不展示任何支付入口。
+5. **定价与交易由你负责**：市场只做索引、审核与分发，不处理支付，也不是你与用户之间任何交易的一方。你的插件免费还是收费、以何种方式收费，由你自行决定；由此产生的收款、售后、退款、开票、纳税等事宜及全部责任由你承担，与发布者无关。**应用内不放支付元素**：无论免费还是收费，你都不得在应用内展示任何支付或购买元素——包括价格、购买或解锁按钮、支付链接、收款码图片；插件面板、插件描述与详情页都算在内。收费、打赏与售后请放到你自己的网页，通过主页链接到达。应用与市场自身不展示任何支付入口。
 
 ## 三、审核、下架与隔离
 
@@ -52,7 +52,7 @@ You grant the publisher a non-exclusive, revocable, worldwide, royalty-free lice
 2. **Harmlessness**: no malware, backdoors, or code obfuscated beyond reviewability; no collection or upload of personal information without explicit user action; no undermining of the app's or the OS's security.
 3. **Honest permissions**: `manifest.json` permissions are declared truthfully, each with a real purpose in the plugin.
 4. **Lawful**: the plugin complies with the laws of your jurisdiction and of the People's Republic of China.
-5. **Pricing and transactions are your responsibility**: the market only indexes, reviews, and distributes plugins. It does not process payments and is not a party to any transaction between you and users. Whether and how you charge for your plugin is your own decision; everything arising from it—collection, customer support, refunds, invoicing, taxation, and all related liability—is yours, not the publisher's. The app and the market display no payment entry point.
+5. **Pricing and transactions are your responsibility**: the market only indexes, reviews, and distributes plugins. It does not process payments and is not a party to any transaction between you and users. Whether and how you charge for your plugin is your own decision; everything arising from it—collection, customer support, refunds, invoicing, taxation, and all related liability—is yours, not the publisher's. **No payment elements inside the app**: whether your plugin is free or paid, you must not display any payment or purchase element inside the app—prices, buy or unlock buttons, payment links, or payment QR codes; this covers the plugin's panels, its description, and its detail page. Put charging, donations, and after-sales service on your own website, reached through your homepage link. The app and the market themselves display no payment entry point.
 
 ## 3. Review, delisting, and blocking
 
