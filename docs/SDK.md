@@ -70,12 +70,15 @@ my-plugin/
 
 ### 光标（cursor）
 
-- `"theme"`（缺省）：宿主在面板加载时向 iframe 注入品牌光标样式表——箭头 / 文本 I /
-  绘图十字 / 按钮手型 / 拖动抓手随夜空·天光主题自动换装。插件自身 CSS 里可直接用变量
-  （建议带系统回退，脱离宿主运行时不失效）：`var(--pc, default)` 箭头、
+- `"theme"`（缺省）：面板加载时自动获得品牌光标样式表——箭头 / 文本 I / 绘图十字 /
+  按钮手型 / 拖动抓手随夜空·天光主题自动换装。你的页面与画布不同源，样式表由**页内的
+  desk.js** 写入：宿主经 `desk.cursor` 消息发来整张表，desk.js 放进 `<style id="lsb-cursor">`，
+  此后随 `{t:'theme'}` 广播改写 `html[data-desk-theme]` 换配色。**需要 desk.js v0.10.3 或
+  更新**——旧版不认这条消息，面板里只有浏览器默认光标（功能不受影响）。插件自身 CSS 里
+  可直接用变量（建议带系统回退，脱离宿主运行时不失效）：`var(--pc, default)` 箭头、
   `var(--pct, text)` 文本、`var(--pcx, crosshair)` 十字、`var(--pch, pointer)` 手型、
   `var(--pcg, grab)` 抓手。
-- `"custom"`：宿主不注入，插件 CSS `cursor` 全权自理——适合自带光标图案的插件
+- `"custom"`：不注入，插件 CSS `cursor` 全权自理——适合自带光标图案的插件
   （游戏准星、绘图笔尖…）。
 
 ```json
@@ -329,12 +332,18 @@ desk.wallpaper.set(dataUrl);              // 立即生效（fixed/zoom 模式均
 
 ## 运行环境（安全模型）
 
-- 你的 `index.html` 运行在画布页内的**沙箱 iframe**：`sandbox="allow-scripts"`。
-  **无同源权限**：碰不到画布 DOM、碰不到用户任何本地资源（无 localStorage、无网络域
-  绑定限制之外的能力——本质就是个普通网页）。
-- 与宿主的唯一通道是 `postMessage`（SDK 已封装）。
+- 你的 `index.html` 运行在画布页内的**沙箱 iframe**里，且与画布**不同源**：插件页独占源
+  `https://plugins`（画布页在 `https://applocal`）。**碰不到画布 DOM、碰不到宿主桥**——
+  `top.chrome.webview`、`parent.document` 之类一律 `SecurityError`；本质就是个普通网页。
+- 沙箱放行脚本、同源（保住插件自己的源与存储）、表单、模态框；**不放行**顶层导航、
+  弹窗（`window.open` / `target="_blank"`）与下载（保存图片请用 `desk.saveImage`）。
+  剪贴板读写与全屏保留（需要时仍受浏览器的权限提示约束）。
+- 与宿主的唯一通道是 `postMessage`（SDK 已封装），每条能力按 manifest `permissions` 校验；
+  直接往画布窗口发 `plugin.*` 以外的消息不会被执行。
+- 所有插件共用 `https://plugins` 这一个源：`localStorage` 可用，但与其它插件共享源级存储，
+  持久数据请用 `desk.storage`（按面板实例隔离）。
 - 一个插件可以在画布上放多个面板实例，每个实例有独立的持久化命名空间。
-- URL 参数 `?instance=<面板id>` 标识当前实例。
+- URL 参数 `?instance=<面板id>` 标识当前面板实例。
 
 ## SDK（desk.js）
 

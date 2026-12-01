@@ -1,5 +1,8 @@
 /*!
- * Lodestar Plugin SDK v0.10.2 — 运行时（双环境：宿主独立 WebView2 面板 / 页面内 iframe）
+ * Lodestar Plugin SDK v0.10.3 — 运行时（双环境：宿主独立 WebView2 面板 / 页面内 iframe）
+ * v0.10.3：插件页与宿主画布不同源（独立源 + sandbox，画布不再直接读写插件文档）——品牌光标
+ *   样式表与主题标记改由本运行时代理注入（desk.cursor 消息 / {t:'theme'} 广播）；文档就绪
+ *   上报 __ready（画布撤面板加载态的兜底，原先靠读插件文档的 readyState）
  * v0.10.2：setMenu 菜单开着时推迟到关闭补推（换血不吞正显示菜单的点击回执）；
  *   点击回执 desk.menu.run 支持上一代回调表回退、id 跨 setMenu 不再归零——插件在
  *   状态变化后重推菜单（如相册把 disabled 随 items/miss 刷新）不再丢点击（真机
@@ -73,6 +76,13 @@
   var pendMenu = null;    // 菜单开着时的 setMenu 暂存（开着换血会让正显示菜单的点击回执落空）
   var lastPanelState = null;
   var snapshots = {};   // live 通道 → 快照生成函数（desk.live.snapshot 注册）
+  // 品牌光标（v0.10.3）：插件页与宿主画布不同源，画布写不了本文档，样式表与主题标记由这里代理。
+  // desk.cursor 带来整张样式表（宿主定义）；此后的 {t:'theme'} 广播只换 html[data-desk-theme]
+  // 配色标记——不挂 body 类：便签等"实体不随主题换装"的插件没有 body.night 切换，挂了会滞留上一主题配色
+  var cursorOn = false;
+  function applyDeskTheme(theme) {
+    if (cursorOn) document.documentElement.dataset.deskTheme = theme === 'press' ? 'press' : 'night';
+  }
   function dispatch(e) {
     var m = e.data;
     if (!m || typeof m.t !== 'string') return;
@@ -163,6 +173,19 @@
       }
       return;
     }
+    if (m.t === 'desk.cursor') {
+      cursorOn = true;
+      var stCur = document.getElementById('lsb-cursor');
+      if (!stCur) {
+        stCur = document.createElement('style');
+        stCur.id = 'lsb-cursor';
+        (document.head || document.documentElement).appendChild(stCur);
+      }
+      stCur.textContent = typeof m.css === 'string' ? m.css : '';
+      applyDeskTheme(m.theme);
+      return;
+    }
+    if (m.t === 'theme') applyDeskTheme(m.theme);
     var arr = listeners[m.t];
     if (arr) for (var i = 0; i < arr.length; i++) arr[i](m);
   }
@@ -170,6 +193,18 @@
   // 若错挂 chrome.webview（WebMessageReceived 只收顶层文档），宿主回执永远收不到
   if (inWv2 && !inFrame) window.chrome.webview.addEventListener('message', dispatch);
   else window.addEventListener('message', dispatch);
+
+  // 文档就绪上报（v0.10.3）：画布与插件页不同源，读不到本文档的 readyState——面板加载态的
+  // 兜底（iframe load 事件被遮挡/挂起节流时不投递时）改凭这条消息撤除
+  (function () {
+    var ping = function () {
+      setTimeout(function () {
+        parent.postMessage({ __desk: true, t: '__ready', instance: instance }, '*');
+      }, 0);
+    };
+    if (document.readyState === 'complete') ping();
+    else window.addEventListener('load', ping);
+  })();
 
   // 点击面板内容区时通知画布把面板置顶（iframe 内事件不跨 frame 冒泡，画布自身收不到）。
   // 必须强制走 parent.postMessage：同源 iframe 里 chrome.webview 也存在，若走 WebView2
@@ -211,7 +246,7 @@
   }, false);
 
   window.desk = {
-    version: '0.10.2',
+    version: '0.10.3',
     instance: instance,
     storage: {
       /** 读取（异步）。结果事件：desk.on('plugin.kv', m => m.k === 'key' && ...)，m.v 为 string|null */

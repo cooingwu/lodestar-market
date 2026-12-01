@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "updated": "2026-11-09",
+  "updated": "2026-12-01",
   "plugins": [
     {
       "id": "notes",
@@ -15,8 +15,8 @@
       "panelStyle": "bare",
       "homepage": "",
       "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/notes-0.2.0.zip",
-      "sha256": "d19c9c6f5f8bd53cf580eefcdbad583b6d6d9709446cc8165aecfd9b08efbaae",
-      "size": 21879
+      "sha256": "fbaac6037a63d2475af0ad1944c75dfdf9a1cd845042a2d1864848d52f63c17c",
+      "size": 22609
     },
     {
       "id": "clock",
@@ -28,8 +28,8 @@
       "permissions": [],
       "panelStyle": "bare",
       "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/clock-0.1.2.zip",
-      "sha256": "d01b6a02f3c0241ceabad7313a475027c710a558f5d2291e3d4feae3661ca097",
-      "size": 16931,
+      "sha256": "a709c30479b3fc844bcf26f71f53bc7c083630eb25e994c305d27d6f243332f6",
+      "size": 17661,
       "homepage": "https://github.com/cooingwu/lodestar-market",
       "tags": [
         "工具"
@@ -48,8 +48,8 @@
       "panelStyle": "bare",
       "homepage": "",
       "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/scribble-0.2.4.zip",
-      "sha256": "c74ab2997eee8e6dd755d195dbbfed1bbf488a698e7c7b3616baacf36414f840",
-      "size": 37189
+      "sha256": "880b24e290afd68690776d5ee59b8abc3ae55c04e7de7766d146ac70e9df1894",
+      "size": 37919
     },
     {
       "id": "gallery",
@@ -66,8 +66,8 @@
       "panelStyle": "bare",
       "homepage": "",
       "url": "https://raw.githubusercontent.com/cooingwu/lodestar-market/main/packages/gallery-0.2.0.zip",
-      "sha256": "c280cea7cf2248e2d635132241ee7f72a87c1c3a54b362435bdcbcaf3c538238",
-      "size": 39545
+      "sha256": "5fb975f958f50484cb363fe45e467e1c3467c6dfabca592fa093fdf0f85ccb30",
+      "size": 40275
     },
     {
       "id": "themes",
